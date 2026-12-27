@@ -1,4 +1,3 @@
-import { COLORS } from "@/constants/theme";
 import {
   Entypo,
   Feather,
@@ -6,546 +5,655 @@ import {
   FontAwesome5,
   Ionicons,
 } from "@expo/vector-icons";
-
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as IntentLauncher from "expo-intent-launcher";
 import * as Linking from "expo-linking";
-import React, { useEffect, useState } from "react";
+import * as React from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   Alert,
-  Animated,
   LayoutAnimation,
   Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
+  UIManager,
   View,
 } from "react-native";
+import { DrawerGestureContext } from "react-native-drawer-layout";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import { COLORS } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
+import { MyContact, WeeklyPreferences } from "../types/callinster";
+import { recordInteraction } from "../utils/userInsights";
 
-type MyContact = {
-  id: string | number;
-  name: string;
-  phoneNumbers?: { number: string }[];
-  facebookUsername?: string;
-  instagramUsername?: string;
-  snapchatUsername?: string;
-  tiktokUsername?: string;
-  youtubeUsername?: string;
-  linkedinUsername?: string;
-};
+if (
+  Platform.OS === "android" &&
+  UIManager.setLayoutAnimationEnabledExperimental
+) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
-type DayPreference = {
-  calls: boolean;
-  messages: boolean;
-};
-
-type WeeklyPreferences = {
-  monday: DayPreference;
-  tuesday: DayPreference;
-  wednesday: DayPreference;
-  thursday: DayPreference;
-  friday: DayPreference;
-  saturday: DayPreference;
-  sunday: DayPreference;
-};
 interface ContactProps {
   contact: MyContact;
-  onDelete: () => void;
+  onDelete?: () => void;
   showHeart?: boolean;
-  onFavorite?: (contact: MyContact) => void;
+  onFavorite?: (contact: MyContact, nowFavorite: boolean) => void;
+  isImportant?: boolean;
+  onToggleImportant?: (contact: MyContact) => void;
+  onSchedule?: (contact: MyContact) => void;
+  showFavoriteBadge?: boolean;
   weeklyPreferences: WeeklyPreferences;
 }
 
-const PLATFORM_ICONS: Record<string, React.ReactNode> = {
-  
-  Call: (
-    <Ionicons
-      name="call"
-      size={20}
-      color="#48BB78"
-      style={{ marginRight: 10 }}
-    />
-  ),
-  WhatsApp: (
-    <FontAwesome
-      name="whatsapp"
-      size={20}
-      color="#25D366"
-      style={{ marginRight: 10 }}
-    />
-  ),
-  Telegram: (
-    <FontAwesome
-      name="telegram"
-      size={20}
-      color="#229ED9"
-      style={{ marginRight: 10 }}
-    />
-  ),
-  Facebook: (
-    <FontAwesome
-      name="facebook"
-      size={20}
-      color="#1877F3"
-      style={{ marginRight: 10 }}
-    />
-  ),
-  Instagram: (
-    <Entypo
-      name="instagram"
-      size={20}
-      color="#C13584"
-      style={{ marginRight: 10 }}
-    />
-  ),
-  Snapchat: (
-    <FontAwesome5
-      name="snapchat-ghost"
-      size={20}
-      color="#FFFC00"
-      style={{ marginRight: 10 }}
-    />
-  ),
-  TikTok: (
-    <FontAwesome5
-      name="tiktok"
-      size={20}
-      color={COLORS.grey}
-      style={{ marginRight: 10 }}
-    />
-  ),
-  YouTube: (
-    <Feather
-      name="youtube"
-      size={20}
-      color="#FF0000"
-      style={{ marginRight: 10 }}
-    />
-  ),
-  LinkedIn: (
-    <Feather
-      name="linkedin"
-      size={20}
-      color="#0077B5"
-      style={{ marginRight: 10 }}
-    />
-  ),
+const MAX_SWIPE_DISTANCE = 112;
+const SWIPE_TRIGGER_DISTANCE = 52;
+const SWIPE_FLICK_DISTANCE = 24;
+const SWIPE_FLICK_VELOCITY = 350;
+const SWIPE_SPRING_CONFIG = {
+  damping: 22,
+  stiffness: 280,
+  mass: 0.8,
+  overshootClamping: true,
 };
+
+const AVATAR_PALETTE = [
+  "#7c3aed",
+  "#091556",
+  "#1940bd",
+  "#0ea5e9",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#8b5cf6",
+  "#06b6d4",
+  "#ec4899",
+];
+
+function getAvatarColor(name: string): string {
+  if (!name) return AVATAR_PALETTE[0];
+  return AVATAR_PALETTE[name.charCodeAt(0) % AVATAR_PALETTE.length];
+}
+
+const PLATFORM_ICONS: Record<string, React.ReactNode> = {
+  Call: <Ionicons name="call" size={20} color="#48BB78" style={{ marginRight: 10 }} />,
+  WhatsApp: <FontAwesome name="whatsapp" size={20} color="#25D366" style={{ marginRight: 10 }} />,
+  "WhatsApp Business": <FontAwesome5 name="whatsapp" size={20} color="#128C7E" style={{ marginRight: 10 }} />,
+  Telegram: <FontAwesome name="telegram" size={20} color="#229ED9" style={{ marginRight: 10 }} />,
+  Facebook: <FontAwesome name="facebook" size={20} color="#1877F3" style={{ marginRight: 10 }} />,
+  Instagram: <Entypo name="instagram" size={20} color="#C13584" style={{ marginRight: 10 }} />,
+  Snapchat: <FontAwesome5 name="snapchat-ghost" size={20} color="#EAB308" style={{ marginRight: 10 }} />,
+  TikTok: <FontAwesome5 name="tiktok" size={20} color="#64748B" style={{ marginRight: 10 }} />,
+  YouTube: <Feather name="youtube" size={20} color="#FF0000" style={{ marginRight: 10 }} />,
+  LinkedIn: <Feather name="linkedin" size={20} color="#0077B5" style={{ marginRight: 10 }} />,
+};
+
+const USERNAME_PLATFORMS = new Set([
+  "Facebook",
+  "Instagram",
+  "Snapchat",
+  "TikTok",
+  "YouTube",
+  "LinkedIn",
+]);
 
 function sanitizeUsername(username: string) {
   return username.replace(/[^a-zA-Z0-9._-]/g, "");
 }
 
+function formatPhoneNumber(number: string) {
+  let num = number.replace(/[^\d+]/g, "");
+  if (num.startsWith("0") && num.length >= 8) {
+    num = "+234" + num.slice(1);
+  } else if (!num.startsWith("+")) {
+    num = "+" + num;
+  }
+  return num;
+}
+
 export default function Contact({
-  
   contact,
   onDelete,
   showHeart = false,
   onFavorite,
+  isImportant = false,
+  onToggleImportant,
+  onSchedule,
+  showFavoriteBadge = false,
   weeklyPreferences,
 }: ContactProps) {
   const { colors } = useTheme();
   const [isFavorite, setIsFavorite] = useState(false);
+  const [usernames, setUsernames] = useState<Record<string, string>>({});
   const [connectModalVisible, setConnectModalVisible] = useState(false);
   const [selectedNumber, setSelectedNumber] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [heightAnim] = useState(new Animated.Value(0));
   const [editUsernameModal, setEditUsernameModal] = useState<null | {
     platform: string;
     field: string;
   }>(null);
   const [usernameInput, setUsernameInput] = useState("");
   const [usernameError, setUsernameError] = useState("");
+  const translateX = useSharedValue(0);
+  const drawerGesture = useContext(DrawerGestureContext);
+
+  const avatarColor = getAvatarColor(contact.name);
 
   const getCurrentDayPreferences = () => {
     const day = new Date()
-      .toLocaleDateString("en-US", {
-        weekday: "long",
-      })
+      .toLocaleDateString("en-US", { weekday: "long" })
       .toLowerCase() as keyof WeeklyPreferences;
     return weeklyPreferences?.[day] || { calls: true, messages: true };
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    const loadMeta = async () => {
+      try {
+        const [favRaw, usernamesRaw] = await Promise.all([
+          AsyncStorage.getItem("favoriteContacts"),
+          AsyncStorage.getItem(`usernames_${contact.id}`),
+        ]);
+        if (!mounted) return;
+        if (favRaw) {
+          const favs = JSON.parse(favRaw) as { id: string }[];
+          setIsFavorite(favs.some((fav) => fav.id === contact.id));
+        } else {
+          setIsFavorite(false);
+        }
+        if (usernamesRaw) {
+          setUsernames(JSON.parse(usernamesRaw));
+        } else {
+          setUsernames({});
+        }
+      } catch (error) {
+        console.error("Failed loading contact metadata:", error);
+      }
+    };
+    loadMeta();
+    return () => {
+      mounted = false;
+    };
+  }, [contact.id, showHeart]);
+
+  const toggleExpand = () => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setExpanded((prev) => !prev);
+  };
+
+  const handleFavorite = useCallback(async () => {
+    const data = await AsyncStorage.getItem("favoriteContacts");
+    let favs: MyContact[] = data ? JSON.parse(data) : [];
+    const nextFavorite = !isFavorite;
+    if (isFavorite) {
+      favs = favs.filter((fav) => fav.id !== contact.id);
+    } else if (!favs.some((fav) => fav.id === contact.id)) {
+      favs.push(contact);
+    }
+    await AsyncStorage.setItem("favoriteContacts", JSON.stringify(favs));
+    setIsFavorite(nextFavorite);
+    onFavorite?.(contact, nextFavorite);
+  }, [contact, isFavorite, onFavorite]);
+
+  const triggerLeftSwipeAction = useCallback(() => {
+    if (showHeart && onFavorite) {
+      void handleFavorite();
+    } else if (onToggleImportant) {
+      onToggleImportant(contact);
+    } else if (onFavorite) {
+      void handleFavorite();
+    }
+  }, [contact, handleFavorite, onFavorite, onToggleImportant, showHeart]);
+
+  const triggerRightSwipeAction = useCallback(() => {
+    onDelete?.();
+  }, [onDelete]);
+
+  const canSwipeLeft = Boolean((showHeart && onFavorite) || onToggleImportant || onFavorite);
+  const canSwipeRight = Boolean(onDelete);
+
+  const panGesture = useMemo(() => {
+    let gesture = Gesture.Pan()
+      .enabled(canSwipeLeft || canSwipeRight)
+      .activeOffsetX([-8, 8])
+      .failOffsetY([-12, 12])
+      .onUpdate((event) => {
+        "worklet";
+        const minX = canSwipeLeft ? -MAX_SWIPE_DISTANCE : 0;
+        const maxX = canSwipeRight ? MAX_SWIPE_DISTANCE : 0;
+        translateX.value = Math.max(minX, Math.min(maxX, event.translationX));
+      })
+      .onEnd((event, success) => {
+        "worklet";
+        if (!success) return;
+        const swipedRight =
+          canSwipeRight &&
+          (event.translationX >= SWIPE_TRIGGER_DISTANCE ||
+            (event.translationX >= SWIPE_FLICK_DISTANCE &&
+              event.velocityX >= SWIPE_FLICK_VELOCITY));
+        const swipedLeft =
+          canSwipeLeft &&
+          (event.translationX <= -SWIPE_TRIGGER_DISTANCE ||
+            (event.translationX <= -SWIPE_FLICK_DISTANCE &&
+              event.velocityX <= -SWIPE_FLICK_VELOCITY));
+
+        if (swipedRight) {
+          scheduleOnRN(triggerRightSwipeAction);
+        } else if (swipedLeft) {
+          scheduleOnRN(triggerLeftSwipeAction);
+        }
+      })
+      .onFinalize(() => {
+        "worklet";
+        translateX.value = withSpring(0, SWIPE_SPRING_CONFIG);
+      });
+
+    if (drawerGesture) {
+      gesture = gesture.blocksExternalGesture(drawerGesture);
+    }
+    return gesture;
+  }, [
+    canSwipeLeft,
+    canSwipeRight,
+    drawerGesture,
+    translateX,
+    triggerLeftSwipeAction,
+    triggerRightSwipeAction,
+  ]);
+
+  const cardAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }],
+  }));
+
+  const deleteBgStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(translateX.value, [0, 6], [0, 1], Extrapolation.CLAMP),
+  }));
+
+  const deleteContentStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(translateX.value, [6, SWIPE_TRIGGER_DISTANCE], [0.65, 1], Extrapolation.CLAMP),
+    transform: [
+      {
+        scale: interpolate(
+          translateX.value,
+          [0, SWIPE_TRIGGER_DISTANCE, MAX_SWIPE_DISTANCE],
+          [0.85, 1.05, 1.12],
+          Extrapolation.CLAMP
+        ),
+      },
+    ],
+  }));
+
+  const saveBgStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(translateX.value, [-6, 0], [1, 0], Extrapolation.CLAMP),
+  }));
+
+  const saveContentStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(translateX.value, [-SWIPE_TRIGGER_DISTANCE, -6], [1, 0.65], Extrapolation.CLAMP),
+    transform: [
+      {
+        scale: interpolate(
+          translateX.value,
+          [-MAX_SWIPE_DISTANCE, -SWIPE_TRIGGER_DISTANCE, 0],
+          [1.12, 1.05, 0.85],
+          Extrapolation.CLAMP
+        ),
+      },
+    ],
+  }));
+
+  const getSavedUsername = (field: string): string => {
+    return usernames[field] || (contact as Record<string, any>)[field] || "";
   };
 
   const openSocialMedia = async (platform: string, phoneNumber: string) => {
     const dayPrefs = getCurrentDayPreferences();
     const isCallPlatform = platform === "Call" || platform === "phone";
-
     if (isCallPlatform && !dayPrefs.calls) {
-      Alert.alert("Not Allowed", "Calls are not allowed for today");
+      Alert.alert("Not Allowed", "Calls are turned off for today in Weekly Preferences.");
       return;
     }
-
     if (!isCallPlatform && !dayPrefs.messages) {
-      Alert.alert("Not Allowed", "Messages are not allowed for today");
+      Alert.alert("Not Allowed", "Messages are turned off for today in Weekly Preferences.");
       return;
     }
 
-    const number = phoneNumber.replace(/\D/g, "");
+    // Learn who the user actually reaches out to, and how (used by AI reminders).
+    void recordInteraction(contact, platform);
+
+    const rawDigits = phoneNumber.replace(/[^\d+]/g, "");
+    const e164 = formatPhoneNumber(phoneNumber);
+    const e164Digits = e164.replace(/\+/g, "");
     let url = "";
 
     switch (platform) {
       case "Call":
-        url = `tel:${number}`;
+        url = `tel:${rawDigits}`;
         break;
       case "WhatsApp":
-        url = `https://wa.me/${formatPhoneNumber(phoneNumber)}`;
+      case "WhatsApp Business": {
+        const isBiz = platform === "WhatsApp Business";
+        if (Platform.OS === "android") {
+          // wa.me and whatsapp:// are claimed by BOTH apps, so Android opens whichever is
+          // default. Target the exact package so each button opens its own app.
+          const packageName = isBiz ? "com.whatsapp.w4b" : "com.whatsapp";
+          try {
+            await IntentLauncher.startActivityAsync("android.intent.action.VIEW", {
+              data: `whatsapp://send?phone=${e164Digits}`,
+              packageName,
+            });
+            setConnectModalVisible(false);
+          } catch {
+            Alert.alert(`${platform} not installed`, `Install ${platform} to use this option.`, [
+              { text: "Cancel", style: "cancel" },
+              {
+                text: "Install",
+                onPress: () =>
+                  Linking.openURL(`https://play.google.com/store/apps/details?id=${packageName}`),
+              },
+            ]);
+          }
+          return;
+        }
+        url = isBiz
+          ? `whatsapp-smb://send?phone=${e164Digits}`
+          : `https://wa.me/${e164Digits}`;
         break;
+      }
       case "Telegram":
-        url = `https://t.me/${formatPhoneNumber(phoneNumber)}`;
+        url = `https://t.me/${e164}`;
         break;
-      case "Facebook":
-        if (contact.facebookUsername) {
-          url = `fb://profile/${sanitizeUsername(contact.facebookUsername)}`;
-        } else {
-          setEditUsernameModal({
-            platform: "Facebook",
-            field: "facebookUsername",
-          });
+      case "Facebook": {
+        const u = getSavedUsername("facebookUsername");
+        if (!u) {
+          setUsernameInput("");
+          setEditUsernameModal({ platform: "Facebook", field: "facebookUsername" });
           return;
         }
+        url = `https://www.facebook.com/${sanitizeUsername(u)}`;
         break;
-      case "Instagram":
-        if (contact.instagramUsername) {
-          url = `instagram://user?username=${sanitizeUsername(
-            contact.instagramUsername
-          )}`;
-        } else {
-          setEditUsernameModal({
-            platform: "Instagram",
-            field: "instagramUsername",
-          });
+      }
+      case "Instagram": {
+        const u = getSavedUsername("instagramUsername");
+        if (!u) {
+          setUsernameInput("");
+          setEditUsernameModal({ platform: "Instagram", field: "instagramUsername" });
           return;
         }
+        url = `https://www.instagram.com/${sanitizeUsername(u)}`;
         break;
-      case "Snapchat":
-        if (contact.snapchatUsername) {
-          url = `snapchat://add/${sanitizeUsername(contact.snapchatUsername)}`;
-        } else {
-          setEditUsernameModal({
-            platform: "Snapchat",
-            field: "snapchatUsername",
-          });
+      }
+      case "Snapchat": {
+        const u = getSavedUsername("snapchatUsername");
+        if (!u) {
+          setUsernameInput("");
+          setEditUsernameModal({ platform: "Snapchat", field: "snapchatUsername" });
           return;
         }
+        url = `https://www.snapchat.com/add/${sanitizeUsername(u)}`;
         break;
-      case "TikTok":
-        if (contact.tiktokUsername) {
-          url = `https://www.tiktok.com/@${sanitizeUsername(
-            contact.tiktokUsername
-          )}`;
-        } else {
-          setEditUsernameModal({
-            platform: "TikTok",
-            field: "tiktokUsername",
-          });
+      }
+      case "TikTok": {
+        const u = getSavedUsername("tiktokUsername");
+        if (!u) {
+          setUsernameInput("");
+          setEditUsernameModal({ platform: "TikTok", field: "tiktokUsername" });
           return;
         }
+        url = `https://www.tiktok.com/@${sanitizeUsername(u)}`;
         break;
-      case "YouTube":
-        if (contact.youtubeUsername) {
-          url = `https://www.youtube.com/${sanitizeUsername(
-            contact.youtubeUsername
-          )}`;
-        } else {
-          setEditUsernameModal({
-            platform: "YouTube",
-            field: "youtubeUsername",
-          });
+      }
+      case "YouTube": {
+        const u = getSavedUsername("youtubeUsername");
+        if (!u) {
+          setUsernameInput("");
+          setEditUsernameModal({ platform: "YouTube", field: "youtubeUsername" });
           return;
         }
+        url = `https://www.youtube.com/@${sanitizeUsername(u)}`;
         break;
-      case "LinkedIn":
-        if (contact.linkedinUsername) {
-          url = `https://www.linkedin.com/in/${sanitizeUsername(
-            contact.linkedinUsername
-          )}`;
-        } else {
-          setEditUsernameModal({
-            platform: "LinkedIn",
-            field: "linkedinUsername",
-          });
+      }
+      case "LinkedIn": {
+        const u = getSavedUsername("linkedinUsername");
+        if (!u) {
+          setUsernameInput("");
+          setEditUsernameModal({ platform: "LinkedIn", field: "linkedinUsername" });
           return;
         }
+        url = `https://www.linkedin.com/in/${sanitizeUsername(u)}`;
         break;
+      }
       default:
         return;
     }
-    Linking.openURL(url);
-    setConnectModalVisible(false);
-  };
 
-  useEffect(() => {
-    if (showHeart) {
-      AsyncStorage.getItem("favoriteContacts").then(data => {
-        if (data) {
-          const favs = JSON.parse(data) as { id: string | number }[];
-          setIsFavorite(favs.some(fav => fav.id === contact.id));
-        }
-      });
+    try {
+      await Linking.openURL(url);
+      setConnectModalVisible(false);
+    } catch {
+      Alert.alert("Unable to Open", `Could not open ${platform} on this device.`);
     }
-
-    const loadUsernames = async () => {
-      const key = `usernames_${contact.id}`;
-      const saved = await AsyncStorage.getItem(key);
-      if (saved) {
-        const usernames = JSON.parse(saved);
-        Object.assign(contact, usernames);
-      }
-    };
-    loadUsernames();
-  }, [contact, contact.id, showHeart]);
-
-  const toggleExpand = () => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setExpanded(!expanded);
   };
-
-  const handleFavorite = async () => {
-    const data = await AsyncStorage.getItem("favoriteContacts");
-    let favs: any[] = data ? JSON.parse(data) : [];
-    if (isFavorite) {
-      favs = favs.filter(fav => fav.id !== contact.id);
-    } else {
-      favs.push(contact);
-    }
-    await AsyncStorage.setItem("favoriteContacts", JSON.stringify(favs));
-    setIsFavorite(!isFavorite);
-    if (onFavorite) onFavorite(contact);
-  };
-
-  function formatPhoneNumber(number: string) {
-    let num = number.replace(/\D/g, "");
-    if (num.startsWith("0")) {
-      num = "+234" + num.slice(1);
-    } else if (!num.startsWith("+")) {
-      num = "+" + num;
-    }
-    return num;
-  }
 
   const handleSaveUsername = async () => {
     if (!editUsernameModal) return;
-
-    // Clear previous error
     setUsernameError("");
-
-    // Basic validation
     if (!usernameInput.trim()) {
       setUsernameError("Username cannot be empty");
       return;
     }
-
-    // Platform-specific validation
-    switch (editUsernameModal.platform) {
-      case "Instagram":
-        if (!/^[\w.](?!.*?\.{2})[\w.]{1,28}[\w]$/.test(usernameInput)) {
-          setUsernameError("Invalid Instagram username format");
-          return;
-        }
-        break;
-      case "Twitter":
-        if (!/^[A-Za-z0-9_]{1,15}$/.test(usernameInput)) {
-          setUsernameError("Invalid Twitter username format");
-          return;
-        }
-        break;
-      // Add other platform-specific validations as needed
+    if (
+      editUsernameModal.platform === "Instagram" &&
+      !/^[\w.](?!.*?\.{2})[\w.]{1,28}[\w]$/.test(usernameInput.trim())
+    ) {
+      setUsernameError("Invalid Instagram username format");
+      return;
     }
 
     const sanitized = sanitizeUsername(usernameInput.trim());
-    (contact as any)[editUsernameModal.field] = sanitized;
-
     const key = `usernames_${contact.id}`;
-    const saved = await AsyncStorage.getItem(key);
-    const usernames = saved ? JSON.parse(saved) : {};
-    usernames[editUsernameModal.field] = sanitized;
-    await AsyncStorage.setItem(key, JSON.stringify(usernames));
+    const updatedUsernames = { ...usernames, [editUsernameModal.field]: sanitized };
+    setUsernames(updatedUsernames);
+    await AsyncStorage.setItem(key, JSON.stringify(updatedUsernames));
 
+    const targetPlatform = editUsernameModal.platform;
     setEditUsernameModal(null);
     setUsernameInput("");
-
-    Alert.alert(
-      "Success",
-      `${editUsernameModal.platform} username ${
-        usernames[editUsernameModal.field] ? "updated" : "saved"
-      } successfully`
-    );
-
-    setTimeout(() => {
-      if (selectedNumber) {
-        openSocialMedia(editUsernameModal.platform, selectedNumber);
-      }
-    }, 300);
+    Alert.alert("Saved", `${targetPlatform} username saved.`);
+    if (selectedNumber) {
+      setTimeout(() => openSocialMedia(targetPlatform, selectedNumber), 250);
+    }
   };
 
-  // Update the Username Edit Modal to show error message
   const handleEditUsername = async () => {
     if (!editUsernameModal) return;
-
-    const existingUsername = (contact as any)[editUsernameModal.field];
+    const existingUsername = getSavedUsername(editUsernameModal.field);
     if (existingUsername && !usernameInput.trim()) {
       Alert.alert(
         "Delete Username",
-        `Are you sure you want to delete the ${editUsernameModal.platform} username?`,
+        `Remove ${editUsernameModal.platform} username?`,
         [
-          {
-            text: "Cancel",
-            style: "cancel",
-          },
+          { text: "Cancel", style: "cancel" },
           {
             text: "Delete",
             style: "destructive",
             onPress: async () => {
-              // Remove the username
-              (contact as any)[editUsernameModal.field] = "";
-
-              // Update storage
-              const key = `usernames_${contact.id}`;
-              const saved = await AsyncStorage.getItem(key);
-              const usernames = saved ? JSON.parse(saved) : {};
-              delete usernames[editUsernameModal.field];
-              await AsyncStorage.setItem(key, JSON.stringify(usernames));
-
+              const updated = { ...usernames };
+              delete updated[editUsernameModal.field];
+              setUsernames(updated);
+              await AsyncStorage.setItem(
+                `usernames_${contact.id}`,
+                JSON.stringify(updated)
+              );
               setEditUsernameModal(null);
               setUsernameInput("");
-
-              Alert.alert(
-                "Success",
-                `${editUsernameModal.platform} username removed`
-              );
             },
           },
         ]
       );
       return;
     }
-
-    handleSaveUsername();
+    await handleSaveUsername();
   };
 
-  const { surface, background, text } = colors;
-
   return (
+    <View style={cStyles.swipeContainer}>
+      <View style={cStyles.swipeActions} pointerEvents="none">
+        {onDelete ? (
+          <Animated.View style={[cStyles.swipeAction, cStyles.deleteSwipeAction, deleteBgStyle]}>
+            <Animated.View style={[cStyles.swipeActionInner, deleteContentStyle]}>
+              <Ionicons name="trash-outline" size={18} color="#FFFFFF" />
+              <Text style={cStyles.swipeActionText}>Delete</Text>
+            </Animated.View>
+          </Animated.View>
+        ) : (
+          <View />
+        )}
+        {showHeart || onToggleImportant ? (
+          <Animated.View style={[cStyles.swipeAction, cStyles.saveSwipeAction, saveBgStyle]}>
+            <Animated.View style={[cStyles.swipeActionInner, saveContentStyle]}>
+              <Ionicons
+                name={showHeart ? (isFavorite ? "heart-dislike" : "heart") : isImportant ? "star-outline" : "star"}
+                size={18}
+                color="#FFFFFF"
+              />
+              <Text style={cStyles.swipeActionText}>
+                {showHeart ? (isFavorite ? "Unfavorite" : "Favorite") : isImportant ? "Unpin VIP" : "VIP"}
+              </Text>
+            </Animated.View>
+          </Animated.View>
+        ) : (
+          <View />
+        )}
+      </View>
+      <GestureDetector gesture={panGesture}>
+        <Animated.View style={cardAnimatedStyle}>
     <TouchableOpacity
-      activeOpacity={0.9}
+      activeOpacity={1}
       onPress={toggleExpand}
-      style={{
-        backgroundColor: surface,
-        borderRadius: 12,
-        padding: 16,
-        marginBottom: 12,
-        shadowColor: colors.textSecondary,
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.1,
-        shadowRadius: 4,
-        elevation: 2,
-      }}
+      style={[
+        cStyles.card,
+        {
+          backgroundColor: colors.surface,
+          borderColor: isImportant ? COLORS.gold : colors.border,
+          borderWidth: isImportant ? 1.5 : 1,
+          shadowColor: colors.primary,
+        },
+      ]}
     >
-      {/* Main contact info */}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          marginBottom: expanded ? 12 : 0,
-        }}
-      >
-        <View
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 20,
-            backgroundColor: colors.background,
-            justifyContent: "center",
-            alignItems: "center",
-            marginRight: 12,
-          }}
-        >
-          <Text style={{ fontSize: 16, fontWeight: "bold", color: "#3c1e90" }}>
-            {contact.name.charAt(0).toUpperCase()}
+      <View style={cStyles.row}>
+        <View style={[cStyles.avatar, { backgroundColor: avatarColor }]}>
+          <Text style={cStyles.avatarText}>
+            {(contact.name || "?").charAt(0).toUpperCase()}
           </Text>
         </View>
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 16, fontWeight: "600", color: colors.text }}>
-            {contact.name}
-          </Text>
+
+        <View style={{ flex: 1, paddingRight: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={[cStyles.name, { color: colors.text }]} numberOfLines={1}>
+              {contact.name}
+            </Text>
+            {isImportant ? (
+              <View style={[cStyles.miniBadge, { backgroundColor: colors.tintGold }]}>
+                <Text style={[cStyles.miniBadgeText, { color: "#D97706" }]}>VIP</Text>
+              </View>
+            ) : showFavoriteBadge && isFavorite ? (
+              <View style={[cStyles.miniBadge, { backgroundColor: `${COLORS.heart}1A` }]}>
+                <Text style={[cStyles.miniBadgeText, { color: COLORS.heart }]}>FAV</Text>
+              </View>
+            ) : null}
+          </View>
+          {!expanded && contact.phoneNumbers && contact.phoneNumbers.length > 0 && (
+            <Text style={[cStyles.phonePreview, { color: colors.subtext }]} numberOfLines={1}>
+              {contact.phoneNumbers[0].number}
+            </Text>
+          )}
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center" }}>
-          {showHeart && (
+
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {onSchedule && contact.phoneNumbers?.[0] ? (
             <TouchableOpacity
-              onPress={handleFavorite}
-              style={{ marginRight: 8 }}
+              onPress={() => onSchedule(contact)}
+              style={cStyles.iconBtn}
+              hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Schedule a call with ${contact.name}`}
+            >
+              <Ionicons name="alarm-outline" size={20} color={colors.primary} />
+            </TouchableOpacity>
+          ) : null}
+          {onToggleImportant && (
+            <TouchableOpacity
+              onPress={() => onToggleImportant(contact)}
+              style={cStyles.iconBtn}
+              hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
             >
               <Ionicons
-                name={isFavorite ? "heart" : "heart-outline"}
-                size={22}
-                color={isFavorite ? "#FF4D4F" : "#7B8AAB"}
+                name={isImportant ? "star" : "star-outline"}
+                size={19}
+                color={isImportant ? COLORS.gold : colors.subtext}
               />
-            </TouchableOpacity>
-          )}
-          {onDelete && (
-            <TouchableOpacity onPress={onDelete}>
-              <Ionicons name="trash-outline" size={18} color="#F44336" />
             </TouchableOpacity>
           )}
           <Ionicons
             name={expanded ? "chevron-up" : "chevron-down"}
-            size={20}
-            color="#7B8AAB"
-            style={{ marginLeft: 8 }}
+            size={18}
+            color={colors.subtext}
           />
         </View>
       </View>
 
-      {/* Phone numbers with Connect button - Animated */}
       {expanded && (
-        <Animated.View
-          style={{
-            overflow: "hidden",
-          }}
-        >
-          {/* Divider */}
-          <View
-            style={{ height: 1, backgroundColor: colors.border, marginVertical: 8 }}
-          />
-
-          {contact.phoneNumbers &&
-            contact.phoneNumbers.length > 0 &&
+        <View style={{ overflow: "hidden" }}>
+          <View style={[cStyles.divider, { backgroundColor: colors.divider }]} />
+          {contact.phoneNumbers && contact.phoneNumbers.length > 0 ? (
             contact.phoneNumbers.map((phone, idx) => (
               <View
-                key={idx}
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  paddingVertical: 8,
-                  borderBottomWidth:
-                    idx === (contact.phoneNumbers?.length ?? 0) - 1 ? 0 : 1,
-                  borderBottomColor: "#EDF2F7",
-                }}
+                key={`${phone.number}-${idx}`}
+                style={[
+                  cStyles.phoneRow,
+                  idx < (contact.phoneNumbers?.length ?? 0) - 1 && {
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.divider,
+                  },
+                ]}
               >
-                <Text style={{ fontSize: 14, color: "#4A5568" }}>
+                <Ionicons
+                  name="call-outline"
+                  size={14}
+                  color={colors.subtext}
+                  style={{ marginRight: 6 }}
+                />
+                <Text style={[cStyles.phoneNumber, { color: colors.textSecondary }]}>
                   {phone.number}
                 </Text>
                 <TouchableOpacity
-                  style={{
-                    backgroundColor: "#40916c",
-                    borderRadius: 8,
-                    paddingVertical: 6,
-                    paddingHorizontal: 16,
-                    alignItems: "center",
-                  }}
+                  style={[cStyles.connectBtn, { backgroundColor: colors.primary }]}
                   onPress={() => {
                     setSelectedNumber(phone.number);
                     setConnectModalVisible(true);
                   }}
                 >
-                  <Text style={{ color: "white", fontWeight: "bold" }}>
-                    Connect
-                  </Text>
+                  <Text style={cStyles.connectBtnText}>Connect</Text>
                 </TouchableOpacity>
               </View>
-            ))}
-        </Animated.View>
+            ))
+          ) : (
+            <Text style={[cStyles.noPhone, { color: colors.subtext }]}>
+              No phone number
+            </Text>
+          )}
+        </View>
       )}
 
       {/* Connect Modal */}
@@ -556,118 +664,64 @@ export default function Contact({
         onRequestClose={() => setConnectModalVisible(false)}
       >
         <TouchableOpacity
-          style={{
-            flex: 1,
-            justifyContent: "flex-end",
-            backgroundColor: "#0008",
-          }}
+          style={[cStyles.modalBackdrop, { backgroundColor: colors.overlay }]}
           activeOpacity={1}
           onPress={() => setConnectModalVisible(false)}
         >
           <TouchableOpacity
             activeOpacity={1}
-            onPress={e => e.stopPropagation()}
-            style={{
-              backgroundColor: colors.background,
-              borderTopLeftRadius: 20,
-              borderTopRightRadius: 20,
-              padding: 20,
-              minHeight: 320,
-            }}
+            onPress={(e) => e.stopPropagation()}
+            style={[cStyles.connectSheet, { backgroundColor: colors.surface }]}
           >
-            <Text
-              style={{
-                fontWeight: "bold",
-                fontSize: 18,
-                marginBottom: 16,
-                color: colors.textSecondary || "#fff",
-              }}
-            >
-              Connect via
+            <View style={[cStyles.sheetHandle, { backgroundColor: colors.border }]} />
+            <Text style={[cStyles.connectSheetTitle, { color: colors.text }]}>
+              Connect with {contact.name}
             </Text>
-            {/* Main platforms */}
-            {[
-              "Call",
-              "WhatsApp",
-              "Telegram",
-              "Facebook",
-              "Instagram",
-              "Snapchat",
-              "TikTok",
-              "YouTube",
-              "LinkedIn",
-            ].map(platform => (
-              <TouchableOpacity
-                key={platform}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  paddingVertical: 12,
-                  borderBottomWidth: 1,
-                  borderColor: "#cdcdcd21",
-                  justifyContent: "space-between",
-                }}
-                onPress={() => {
-                  if (selectedNumber) {
-                    openSocialMedia(platform, selectedNumber);
-                  }
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  {PLATFORM_ICONS[platform]}
-                  <Text style={{ fontSize: 16, color: colors.text }}>
-                    {platform}
-                    {platform === "Facebook" && contact.facebookUsername
-                      ? ` (@${contact.facebookUsername.slice(0, 15)})`
-                      : ""}
-                    {platform === "Instagram" && contact.instagramUsername
-                      ? ` (@${contact.instagramUsername.slice(0, 15) + "..."})`
-                      : ""}
-                    {platform === "Snapchat" && contact.snapchatUsername
-                      ? ` (@${contact.snapchatUsername.slice(0, 15) + "..."})`
-                      : ""}
-                    {platform === "TikTok" && contact.tiktokUsername
-                      ? ` (@${contact.tiktokUsername.slice(0, 15) + "..."})`
-                      : ""}
-                    {platform === "YouTube" && contact.youtubeUsername
-                      ? ` (${contact.youtubeUsername.slice(0, 15) + "..."})`
-                      : ""}
-                    {platform === "LinkedIn" && contact.linkedinUsername
-                      ? ` (@${contact.linkedinUsername.slice(0, 15) + "..."})`
-                      : ""}
-                  </Text>
-                </View>
-
-                {/* Add edit button for platforms with usernames */}
-                {[
-                  "Facebook",
-                  "Instagram",
-                  "Snapchat",
-                  "TikTok",
-                  "YouTube",
-                  "LinkedIn",
-                ].includes(platform) && (
+            <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+              {[
+                "Call",
+                "WhatsApp",
+                "WhatsApp Business",
+                "Telegram",
+                "Facebook",
+                "Instagram",
+                "Snapchat",
+                "TikTok",
+                "YouTube",
+                "LinkedIn",
+              ].map((platform) => {
+                const field = `${platform.toLowerCase()}Username`;
+                const savedU = getSavedUsername(field);
+                return (
                   <TouchableOpacity
-                    style={{
-                      padding: 8,
-                      backgroundColor: "#542967ff",
-                      borderRadius: 6,
-                      marginLeft: 8,
-                    }}
+                    key={platform}
+                    style={[cStyles.platformRow, { borderBottomColor: colors.divider }]}
                     onPress={() => {
-                      const field = `${platform.toLowerCase()}Username`;
-                      setUsernameInput((contact as any)[field] || "");
-                      setEditUsernameModal({
-                        platform,
-                        field,
-                      });
+                      if (selectedNumber) openSocialMedia(platform, selectedNumber);
                     }}
                   >
-                    <Ionicons name="pencil" size={16} color="#f5f5f5ff" />
+                    <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
+                      {PLATFORM_ICONS[platform]}
+                      <Text style={[cStyles.platformName, { color: colors.text }]}>
+                        {platform}
+                        {savedU ? ` (@${savedU.slice(0, 14)}${savedU.length > 14 ? "…" : ""})` : ""}
+                      </Text>
+                    </View>
+                    {USERNAME_PLATFORMS.has(platform) && (
+                      <TouchableOpacity
+                        style={[cStyles.editUsernameBtn, { backgroundColor: colors.primary }]}
+                        onPress={() => {
+                          setUsernameInput(savedU);
+                          setEditUsernameModal({ platform, field });
+                        }}
+                      >
+                        <Ionicons name="pencil" size={14} color="#fff" />
+                      </TouchableOpacity>
+                    )}
                   </TouchableOpacity>
-                )}
-              </TouchableOpacity>
-            ))}
+                );
+              })}
+            </ScrollView>
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
@@ -682,78 +736,43 @@ export default function Contact({
           setUsernameInput("");
         }}
       >
-        <View
-          style={{
-            flex: 1,
-            justifyContent: "center",
-            alignItems: "center",
-            backgroundColor: colors.overlay || "rgba(0,0,0,0.5)",
-          }}
-        >
-          <View
-            style={{
-              backgroundColor: colors.background,
-              borderRadius: 12,
-              padding: 24,
-              width: "80%",
-            }}
-          >
-            <Text
-              style={{
-                fontWeight: "bold",
-                fontSize: 16,
-                marginBottom: 12,
-                color: colors.textSecondary || "#fff",
-              }}
-            >
-              {editUsernameModal && (contact as any)[editUsernameModal.field]
+        <View style={[cStyles.modalOverlay, { backgroundColor: colors.overlay }]}>
+          <View style={[cStyles.usernameCard, { backgroundColor: colors.surface }]}>
+            <Text style={[cStyles.usernameTitle, { color: colors.text }]}>
+              {editUsernameModal && getSavedUsername(editUsernameModal.field)
                 ? `Edit ${editUsernameModal.platform} Username`
-                : `Enter ${
-                    editUsernameModal ? editUsernameModal.platform : ""
-                  } Username`}
+                : `Enter ${editUsernameModal?.platform ?? ""} Username`}
             </Text>
             <TextInput
               value={usernameInput}
-              onChangeText={text => {
-                setUsernameInput(text);
+              onChangeText={(t) => {
+                setUsernameInput(t);
                 setUsernameError("");
               }}
               placeholder="Username"
-              placeholderTextColor="#666"
-              style={{
-                borderWidth: 1,
-                borderColor: usernameError ? "#F56565" : "#ccc",
-                borderRadius: 8,
-                padding: 10,
-                marginBottom: usernameError ? 4 : 16,
-                color: colors.subtext,
-              }}
+              placeholderTextColor={colors.placeholder}
+              style={[
+                cStyles.usernameInput,
+                {
+                  borderColor: usernameError ? colors.error : colors.border,
+                  color: colors.text,
+                  backgroundColor: colors.input,
+                },
+              ]}
               autoCapitalize="none"
             />
-            {usernameError ? (
-              <Text
-                style={{ color: "#F56565", fontSize: 12, marginBottom: 16 }}
-              >
+            {!!usernameError && (
+              <Text style={[cStyles.usernameError, { color: colors.error }]}>
                 {usernameError}
               </Text>
-            ) : null}
-            <View
-              style={{ flexDirection: "row", justifyContent: "space-between" }}
-            >
+            )}
+            <View style={{ flexDirection: "row", gap: 10 }}>
               <TouchableOpacity
-                style={{
-                  backgroundColor: colors.primary,
-                  borderRadius: 8,
-                  padding: 12,
-                  alignItems: "center",
-                  flex: 1,
-                  marginRight: 8,
-                }}
+                style={[cStyles.usernameSaveBtn, { backgroundColor: colors.primary }]}
                 onPress={handleEditUsername}
               >
-                <Text style={{ color: COLORS.white, fontWeight: "bold" }}>
-                  {editUsernameModal &&
-                  (contact as any)[editUsernameModal.field]
+                <Text style={{ color: "#fff", fontWeight: "700" }}>
+                  {editUsernameModal && getSavedUsername(editUsernameModal.field)
                     ? usernameInput.trim()
                       ? "Update"
                       : "Delete"
@@ -761,19 +780,13 @@ export default function Contact({
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
+                style={[cStyles.usernameCancelBtn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
                 onPress={() => {
                   setEditUsernameModal(null);
                   setUsernameInput("");
                 }}
-                style={{
-                  backgroundColor: "#EDF2F7",
-                  borderRadius: 8,
-                  padding: 12,
-                  alignItems: "center",
-                  flex: 1,
-                }}
               >
-                <Text style={{ color: "#2D3748", fontWeight: "bold" }}>
+                <Text style={{ color: colors.textSecondary, fontWeight: "600" }}>
                   Cancel
                 </Text>
               </TouchableOpacity>
@@ -782,5 +795,120 @@ export default function Contact({
         </View>
       </Modal>
     </TouchableOpacity>
+        </Animated.View>
+      </GestureDetector>
+    </View>
   );
 }
+
+const cStyles = StyleSheet.create({
+  swipeContainer: { position: "relative" },
+  swipeActions: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    borderRadius: 16,
+    overflow: "hidden",
+    marginBottom: 10,
+  },
+  swipeAction: {
+    height: "100%",
+    minWidth: 84,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  swipeActionInner: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  deleteSwipeAction: { backgroundColor: "#DC2626", alignSelf: "stretch" },
+  saveSwipeAction: { backgroundColor: "#16A34A", alignSelf: "stretch" },
+  swipeActionText: { color: "#FFFFFF", fontSize: 11, fontWeight: "700" },
+  card: {
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 10,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  row: { flexDirection: "row", alignItems: "center" },
+  avatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 12,
+  },
+  avatarText: { fontSize: 18, fontWeight: "700", color: "#fff" },
+  name: { fontSize: 15.5, fontWeight: "700", flexShrink: 1 },
+  miniBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  miniBadgeText: {
+    fontSize: 9.5,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  phonePreview: { fontSize: 12.5, marginTop: 2 },
+  iconBtn: { padding: 2 },
+  divider: { height: 1, marginVertical: 10 },
+  phoneRow: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
+  phoneNumber: { flex: 1, fontSize: 14 },
+  connectBtn: { paddingVertical: 7, paddingHorizontal: 14, borderRadius: 10 },
+  connectBtnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  noPhone: { fontSize: 14, fontStyle: "italic", paddingVertical: 6 },
+  modalBackdrop: { flex: 1, justifyContent: "flex-end" },
+  connectSheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+    minHeight: 300,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    marginBottom: 16,
+  },
+  connectSheetTitle: { fontSize: 17, fontWeight: "700", marginBottom: 12 },
+  platformRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    justifyContent: "space-between",
+  },
+  platformName: { fontSize: 15 },
+  editUsernameBtn: { padding: 8, borderRadius: 8, marginLeft: 8 },
+  modalOverlay: { flex: 1, justifyContent: "center", alignItems: "center" },
+  usernameCard: { width: "84%", borderRadius: 18, padding: 22 },
+  usernameTitle: { fontSize: 16, fontWeight: "700", marginBottom: 14 },
+  usernameInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+    fontSize: 15,
+  },
+  usernameError: { fontSize: 12, marginBottom: 12 },
+  usernameSaveBtn: {
+    flex: 1,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  usernameCancelBtn: {
+    flex: 1,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+});

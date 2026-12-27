@@ -2,40 +2,65 @@ import { ClerkProvider } from "@clerk/clerk-expo";
 import { tokenCache } from "@clerk/clerk-expo/token-cache";
 import { useFonts } from "expo-font";
 import { SplashScreen } from "expo-router";
-import { useCallback } from "react";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { SubscriptionProvider } from "../components/Subsceiption";
-import InitialLayout from "./components/initialLayout";
-import { ThemeProvider } from "./contexts/ThemeContext";
+import { useEffect } from "react";
+import { Text, View } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import InitialLayout from "../components/initialLayout";
+import { AdMobProvider } from "../components/AdMob";
+import { SubscriptionProvider } from "../contexts/SubscriptionContext";
+import { ThemeProvider } from "../contexts/ThemeContext";
 
 SplashScreen.preventAutoHideAsync();
 
+const CLERK_PUBLISHABLE_KEY = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
 export default function RootLayout() {
-  const fontsLoaded = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     "JetBrainsMono-Medium": require("../assets/fonts/JetBrainsMono-Medium.ttf"),
   });
 
-  const onLayoutRootView = useCallback(async () => {
-    if (fontsLoaded) SplashScreen.hideAsync();
-  }, [fontsLoaded]);
+  useEffect(() => {
+    if (fontsLoaded || fontError) {
+      SplashScreen.hideAsync();
+    }
+  }, [fontsLoaded, fontError]);
+
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
+
+  // ClerkProvider throws (instant crash on launch) when the key is missing from the build.
+  // Show a readable message instead so a misconfigured build is obvious.
+  if (!CLERK_PUBLISHABLE_KEY) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "#000000" }}>
+        <Text style={{ color: "#fff", fontSize: 18, fontWeight: "700", marginBottom: 8 }}>
+          Configuration error
+        </Text>
+        <Text style={{ color: "rgba(255,255,255,0.85)", textAlign: "center" }}>
+          This build is missing EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY, so sign-in cannot start.
+        </Text>
+      </View>
+    );
+  }
 
   return (
-    <ClerkProvider
-      publishableKey={process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY}
-      tokenCache={tokenCache}
-    >
-      <SafeAreaProvider>
-        <SafeAreaView
-          style={{ flex: 1 }}
-          onLayout={onLayoutRootView}
-        >
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <ClerkProvider
+        publishableKey={CLERK_PUBLISHABLE_KEY}
+        tokenCache={tokenCache}
+      >
+        <SafeAreaProvider>
           <ThemeProvider>
             <SubscriptionProvider>
-              <InitialLayout />
+              <AdMobProvider>
+                <InitialLayout />
+              </AdMobProvider>
             </SubscriptionProvider>
           </ThemeProvider>
-        </SafeAreaView>
-      </SafeAreaProvider>
-    </ClerkProvider>
+        </SafeAreaProvider>
+      </ClerkProvider>
+    </GestureHandlerRootView>
   );
 }

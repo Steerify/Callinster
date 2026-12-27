@@ -1,4 +1,3 @@
-// components/ThemeSwitch.tsx
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
@@ -10,16 +9,13 @@ export const ThemeSwitch = () => {
   return (
     <TouchableOpacity
       onPress={toggleTheme}
-      style={[
-        styles.container,
-        { backgroundColor: colors.surfaceLight}
-      ]}
+      style={[styles.container, { backgroundColor: colors.surfaceLight }]}
     >
       <View style={styles.iconContainer}>
         <Ionicons
           name={theme === "light" ? "sunny" : "moon"}
-          size={18}
-          color={theme === "light" ? "#F59E0B" : "#fdf9b7ff"}
+          size={16}
+          color={theme === "light" ? "#F59E0B" : "#FDE047"}
         />
         <Text style={[styles.text, { color: colors.text }]}>
           {theme === "light" ? "Light" : "Dark"}
@@ -31,9 +27,10 @@ export const ThemeSwitch = () => {
 
 const styles = StyleSheet.create({
   container: {
-    padding: 8,
-    borderRadius: 20,
-    minWidth: 90,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 99,
+    minWidth: 86,
   },
   iconContainer: {
     flexDirection: "row",
@@ -42,7 +39,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   text: {
-    fontSize: 14,
-    fontWeight: "500",
+    fontSize: 13,
+    fontWeight: "600",
   },
 });
+
+export default ThemeSwitch;

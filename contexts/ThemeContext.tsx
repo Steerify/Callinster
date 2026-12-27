@@ -1,4 +1,3 @@
-// context/ThemeContext.tsx
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { DARK_COLORS, LIGHT_COLORS, ThemeColors } from "../constants/theme";
@@ -21,30 +20,23 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [theme, setTheme] = useState<ThemeType>("dark");
-  const [colors, setColors] = useState<ThemeColors>(DARK_COLORS);
 
   useEffect(() => {
+    const loadTheme = async () => {
+      try {
+        const savedTheme = await AsyncStorage.getItem("theme");
+        if (savedTheme === "light" || savedTheme === "dark") {
+          setTheme(savedTheme);
+        }
+      } catch (error) {
+        console.log("Error loading theme:", error);
+      }
+    };
     loadTheme();
   }, []);
 
-  useEffect(() => {
-    // Update colors whenever theme changes
-    setColors(theme === "light" ? LIGHT_COLORS : DARK_COLORS);
-  }, [theme]);
-
-  const loadTheme = async () => {
-    try {
-      const savedTheme = await AsyncStorage.getItem("theme");
-      if (savedTheme === "light" || savedTheme === "dark") {
-        setTheme(savedTheme);
-      }
-    } catch (error) {
-      console.log("Error loading theme:", error);
-    }
-  };
-
   const toggleTheme = async () => {
-    const newTheme = theme === "light" ? "dark" : "light";
+    const newTheme: ThemeType = theme === "light" ? "dark" : "light";
     setTheme(newTheme);
     try {
       await AsyncStorage.setItem("theme", newTheme);
@@ -53,6 +45,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
+  const colors = theme === "light" ? LIGHT_COLORS : DARK_COLORS;
+
   return (
     <ThemeContext.Provider value={{ theme, colors, toggleTheme }}>
       {children}
@@ -60,10 +54,6 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 };
 
-export const useTheme = () => {
-  const context = useContext(ThemeContext);
-  if (!context) {
-    throw new Error("useTheme must be used within a ThemeProvider");
-  }
-  return context;
-};
+export const useTheme = () => useContext(ThemeContext);
+
+export default ThemeProvider;

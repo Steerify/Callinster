@@ -1,17 +1,17 @@
+import { Ionicons } from "@expo/vector-icons";
 import React, { useRef, useState } from "react";
 import {
-  View,
+  Animated,
+  Dimensions,
+  FlatList,
+  ImageBackground,
+  Modal,
+  StyleSheet,
   Text,
   TouchableOpacity,
-  FlatList,
-  Image,
-  StyleSheet,
-  Dimensions,
-  Animated,
-  Modal,
+  View,
 } from "react-native";
-import { COLORS } from "@/constants/theme";
-import { Ionicons } from "@expo/vector-icons";
+import { COLORS } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
 
 const { width } = Dimensions.get("window");
@@ -20,6 +20,41 @@ interface CallinsterCarouselProps {
   visible: boolean;
   onClose: () => void;
 }
+
+const SLIDES = [
+  {
+    id: "1",
+    title: "Welcome to Callinster",
+    description:
+      "Your intelligent contact curation system that helps you nurture valuable connections effortlessly without endless scrolling.",
+    icon: "sparkles" as const,
+    banner: require("../assets/images/banners/banner-hero.png"),
+  },
+  {
+    id: "2",
+    title: "Smart Non-Repeating Rotation",
+    description:
+      "Callinster rotates through your circle so contacts are not repeated until everyone has had a turn. Basic includes up to five VIP contacts; the saved Favorites list is an Elite feature.",
+    icon: "sync-circle" as const,
+    banner: require("../assets/images/banners/banner-motivation.png"),
+  },
+  {
+    id: "3",
+    title: "Mood & Holiday Aware",
+    description:
+      "Nudges adapt to your mood and special occasions like Christmas so you reach out to family and friends at the moments that matter.",
+    icon: "heart-circle" as const,
+    banner: require("../assets/images/banners/banner-seasonal.png"),
+  },
+  {
+    id: "4",
+    title: "Track Every Connection",
+    description:
+      "Connect via Phone, WhatsApp, WhatsApp Business, Telegram, and social apps, schedule reminders, and see attended vs missed nudges.",
+    icon: "trophy" as const,
+    banner: require("../assets/images/banners/banner-elite.png"),
+  },
+];
 
 const CallinsterCarousel: React.FC<CallinsterCarouselProps> = ({
   visible,
@@ -30,50 +65,19 @@ const CallinsterCarousel: React.FC<CallinsterCarouselProps> = ({
   const [currentIndex, setCurrentIndex] = useState(0);
   const carouselRef = useRef<FlatList>(null);
 
-  const slides = [
-    {
-      id: "1",
-      title: "Welcome to Callinster",
-      description:
-        "Your intelligent contact management system that helps you build and maintain valuable connections effortlessly.",
-      image: {
-        uri: "https://images.unsplash.com/photo-1551288049-bebda4e38f71?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1470&q=80",
-      },
-    },
-    {
-      id: "2",
-      title: "Smart Contact Curation",
-      description:
-        "We analyze your network to surface the most relevant contacts at the right time based on your preferences.",
-      image: {
-        uri: "https://images.unsplash.com/photo-1522071820081-009f0129c71c?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1470&q=80",
-      },
-    },
-    {
-      id: "3",
-      title: "Seamless Communication",
-      description:
-        "Integrated calling and messaging across all platforms with intelligent scheduling and reminders.",
-      image: {
-        uri: "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1470&q=80",
-      },
-    },
-    {
-      id: "4",
-      title: "Network Growth",
-      description:
-        "Discover new connections and opportunities through our smart recommendation engine.",
-      image: {
-        uri: "https://images.unsplash.com/photo-1467232004584-a241de8bcf5d?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1469&q=80",
-      },
-    },
-  ];
-
-  const renderItem = ({ item }: { item: (typeof slides)[0] }) => (
-    <View style={[styles.slide, { backgroundColor: colors.surface }]}>
-      {item.image && (
-        <Image source={item.image} style={styles.image} resizeMode="contain" />
-      )}
+  const renderItem = ({ item }: { item: (typeof SLIDES)[number] }) => (
+    <View style={[styles.slide, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <ImageBackground
+        source={item.banner}
+        style={styles.bannerBox}
+        imageStyle={{ borderRadius: 18 }}
+        resizeMode="cover"
+      >
+        <View style={styles.bannerOverlay} />
+        <View style={styles.bannerIconWrap}>
+          <Ionicons name={item.icon} size={42} color="#FFFFFF" />
+        </View>
+      </ImageBackground>
       <Text style={[styles.title, { color: colors.text }]}>{item.title}</Text>
       <Text style={[styles.description, { color: colors.textSecondary }]}>
         {item.description}
@@ -81,75 +85,34 @@ const CallinsterCarousel: React.FC<CallinsterCarouselProps> = ({
     </View>
   );
 
-  const renderDots = () => {
-    return (
-      <View style={styles.dotsContainer}>
-        {slides.map((_, index) => {
-          const dotWidth = scrollX.interpolate({
-            inputRange: [
-              (index - 1) * width,
-              index * width,
-              (index + 1) * width,
-            ],
-            outputRange: [8, 16, 8],
-            extrapolate: "clamp",
-          });
-
-          const dotColor = scrollX.interpolate({
-            inputRange: [
-              (index - 1) * width,
-              index * width,
-              (index + 1) * width,
-            ],
-            outputRange: [
-              colors.placeholder,
-              colors.primary,
-              colors.placeholder,
-            ],
-            extrapolate: "clamp",
-          });
-
-          return (
-            <Animated.View
-              key={index}
-              style={[
-                styles.dot,
-                {
-                  width: dotWidth,
-                  backgroundColor: dotColor,
-                },
-              ]}
-            />
-          );
-        })}
-      </View>
-    );
-  };
-
   const scrollTo = (index: number) => {
-    if (carouselRef.current) {
-      carouselRef.current.scrollToIndex({ index });
+    if (carouselRef.current && index >= 0 && index < SLIDES.length) {
+      carouselRef.current.scrollToIndex({ index, animated: true });
+      setCurrentIndex(index);
     }
   };
 
   return (
     <Modal
       animationType="slide"
-      transparent={true}
+      transparent={false}
       visible={visible}
       onRequestClose={onClose}
     >
       <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <View style={[styles.header, { backgroundColor: colors.surface }]}>
+        <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
           <Text style={[styles.headerTitle, { color: colors.text }]}>
             About Callinster
           </Text>
+          <TouchableOpacity onPress={onClose} style={styles.headerClose}>
+            <Ionicons name="close" size={22} color={colors.subtext} />
+          </TouchableOpacity>
           <View style={styles.headerDivider} />
         </View>
 
         <FlatList
           ref={carouselRef}
-          data={slides}
+          data={SLIDES}
           renderItem={renderItem}
           horizontal
           pagingEnabled
@@ -158,14 +121,28 @@ const CallinsterCarousel: React.FC<CallinsterCarouselProps> = ({
             [{ nativeEvent: { contentOffset: { x: scrollX } } }],
             { useNativeDriver: false }
           )}
-          onMomentumScrollEnd={e => {
+          onMomentumScrollEnd={(e) => {
             const index = Math.round(e.nativeEvent.contentOffset.x / width);
             setCurrentIndex(index);
           }}
-          keyExtractor={item => item.id}
+          keyExtractor={(item) => item.id}
         />
 
-        {renderDots()}
+        <View style={styles.dotsContainer}>
+          {SLIDES.map((_, index) => (
+            <View
+              key={index}
+              style={[
+                styles.dot,
+                {
+                  width: index === currentIndex ? 22 : 8,
+                  backgroundColor:
+                    index === currentIndex ? colors.primary : colors.border,
+                },
+              ]}
+            />
+          ))}
+        </View>
 
         <View style={styles.footer}>
           <TouchableOpacity
@@ -175,7 +152,7 @@ const CallinsterCarousel: React.FC<CallinsterCarouselProps> = ({
           >
             <Ionicons
               name="chevron-back"
-              size={24}
+              size={22}
               color={currentIndex === 0 ? colors.placeholder : colors.primary}
             />
           </TouchableOpacity>
@@ -183,28 +160,25 @@ const CallinsterCarousel: React.FC<CallinsterCarouselProps> = ({
           <TouchableOpacity
             style={[styles.ctaButton, { backgroundColor: colors.primary }]}
             onPress={() => {
-              if (currentIndex === slides.length - 1) {
-                onClose();
-              } else {
-                scrollTo(currentIndex + 1);
-              }
+              if (currentIndex === SLIDES.length - 1) onClose();
+              else scrollTo(currentIndex + 1);
             }}
           >
             <Text style={[styles.ctaText, { color: colors.buttonText }]}>
-              {currentIndex === slides.length - 1 ? "Get Started" : "Next"}
+              {currentIndex === SLIDES.length - 1 ? "Get Started" : "Next"}
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.navButton, { backgroundColor: colors.surfaceLight }]}
             onPress={() => scrollTo(currentIndex + 1)}
-            disabled={currentIndex === slides.length - 1}
+            disabled={currentIndex === SLIDES.length - 1}
           >
             <Ionicons
               name="chevron-forward"
-              size={24}
+              size={22}
               color={
-                currentIndex === slides.length - 1
+                currentIndex === SLIDES.length - 1
                   ? colors.placeholder
                   : colors.primary
               }
@@ -217,26 +191,15 @@ const CallinsterCarousel: React.FC<CallinsterCarouselProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    paddingBottom: 20,
-  },
+  container: { flex: 1, paddingBottom: 28 },
   header: {
-    padding: 16,
-    borderTopLeftRadius: 12,
-    borderTopRightRadius: 12,
-    marginBottom:10,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
+    paddingTop: 52,
+    paddingBottom: 16,
+    paddingHorizontal: 20,
+    borderBottomWidth: 1,
   },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    textAlign: "center",
-  },
+  headerTitle: { fontSize: 20, fontWeight: "800", textAlign: "center" },
+  headerClose: { position: "absolute", right: 18, top: 50, padding: 4 },
   headerDivider: {
     height: 3,
     width: 40,
@@ -248,44 +211,56 @@ const styles = StyleSheet.create({
   slide: {
     width: width - 40,
     marginHorizontal: 20,
-    padding: 24,
-    borderRadius: 12,
+    marginVertical: 20,
+    padding: 22,
+    borderRadius: 22,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
   },
-  image: {
-    width: 200,
-    height: 200,
+  bannerBox: {
+    width: "100%",
+    height: 170,
+    borderRadius: 18,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
     marginBottom: 24,
+  },
+  bannerOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(9,14,38,0.34)",
+  },
+  bannerIconWrap: {
+    width: 78,
+    height: 78,
+    borderRadius: 24,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.35)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   title: {
     fontSize: 22,
-    fontWeight: "bold",
-    marginBottom: 16,
+    fontWeight: "800",
+    marginBottom: 12,
     textAlign: "center",
   },
   description: {
-    fontSize: 16,
+    fontSize: 15,
     textAlign: "center",
-    lineHeight: 24,
-    paddingHorizontal: 16,
+    lineHeight: 23,
+    paddingHorizontal: 8,
   },
   dotsContainer: {
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
-    marginVertical: 20,
+    marginBottom: 20,
+    gap: 6,
   },
-  dot: {
-    height: 8,
-    borderRadius: 4,
-    marginHorizontal: 4,
-  },
+  dot: { height: 8, borderRadius: 4 },
   footer: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -293,24 +268,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   navButton: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     justifyContent: "center",
     alignItems: "center",
   },
   ctaButton: {
     flex: 1,
-    marginHorizontal: 20,
-    paddingVertical: 14,
-    borderRadius: 25,
+    marginHorizontal: 16,
+    paddingVertical: 15,
+    borderRadius: 16,
     justifyContent: "center",
     alignItems: "center",
   },
-  ctaText: {
-    fontSize: 16,
-    fontWeight: "bold",
-  },
+  ctaText: { fontSize: 16, fontWeight: "700" },
 });
 
 export default CallinsterCarousel;

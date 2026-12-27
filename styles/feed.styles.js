@@ -1,12 +1,12 @@
 import { Dimensions, StyleSheet } from "react-native";
-import { COLORS } from "../constants/theme";
+import { COLORS, LIGHT_COLORS } from "../constants/theme";
 
 const { width } = Dimensions.get("window");
 
 export const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: LIGHT_COLORS.background,
     paddingHorizontal: 16,
   },
   searchContainer: {

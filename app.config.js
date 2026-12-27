@@ -8,12 +8,13 @@ module.exports = {
     "splash": {
       "image": "./assets/images/icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#034078"
+      "backgroundColor": "#000000"
     },
     "scheme": "callinster",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": false,
+    "newArchEnabled": true,
     "android": {
+      "allowBackup": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000000"
@@ -53,7 +54,7 @@ module.exports = {
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
+          "backgroundColor": "#000000"
         }
       ],
       [
@@ -64,12 +65,27 @@ module.exports = {
         }
       ],
       "expo-font",
+      "expo-web-browser",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": true
+        }
+      ],
+      "expo-iap",
       [
         "expo-build-properties",
         {
           "android": {
             "jvmArgs": "-Xmx2048m -XX:MaxMetaspaceSize=512m"
           }
+        }
+      ],
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-5592901106185844~2435209535",
+          "iosAppId": process.env.EXPO_PUBLIC_ADMOB_IOS_APP_ID || "ca-app-pub-3940256099942544~1458002511"
         }
       ]
     ],

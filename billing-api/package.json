@@ -1,0 +1,17 @@
+{
+  "name": "callinster-play-billing-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "@clerk/backend": "^2.31.0",
+    "express": "^5.1.0",
+    "googleapis": "^150.0.1"
+  }
+}
