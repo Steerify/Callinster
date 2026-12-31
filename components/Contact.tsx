@@ -11,7 +11,7 @@ import * as Linking from "expo-linking";
 import * as React from "react";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
-  Alert,
+  KeyboardAvoidingView,
   LayoutAnimation,
   Modal,
   Platform,
@@ -32,8 +32,10 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { COLORS } from "../constants/theme";
+import { useDialog } from "../contexts/DialogContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { MyContact, WeeklyPreferences } from "../types/callinster";
 import { recordInteraction } from "../utils/userInsights";
@@ -48,6 +50,9 @@ if (
 interface ContactProps {
   contact: MyContact;
   onDelete?: () => void;
+  swipeRightLabel?: string;
+  swipeRightIcon?: keyof typeof Ionicons.glyphMap;
+  swipeRightColor?: string;
   showHeart?: boolean;
   onFavorite?: (contact: MyContact, nowFavorite: boolean) => void;
   isImportant?: boolean;
@@ -55,6 +60,10 @@ interface ContactProps {
   onSchedule?: (contact: MyContact) => void;
   showFavoriteBadge?: boolean;
   weeklyPreferences: WeeklyPreferences;
+  warmthLabel?: string;
+  warmthColor?: string;
+  cadenceLabel?: string;
+  onReachOut?: (contact: MyContact) => void;
 }
 
 const MAX_SWIPE_DISTANCE = 112;
@@ -125,6 +134,9 @@ function formatPhoneNumber(number: string) {
 export default function Contact({
   contact,
   onDelete,
+  swipeRightLabel = "Skip",
+  swipeRightIcon = "swap-horizontal",
+  swipeRightColor = "#475569",
   showHeart = false,
   onFavorite,
   isImportant = false,
@@ -132,8 +144,14 @@ export default function Contact({
   onSchedule,
   showFavoriteBadge = false,
   weeklyPreferences,
+  warmthLabel,
+  warmthColor,
+  cadenceLabel,
+  onReachOut,
 }: ContactProps) {
   const { colors } = useTheme();
+  const { showDialog, showConfirm, showToast } = useDialog();
+  const insets = useSafeAreaInsets();
   const [isFavorite, setIsFavorite] = useState(false);
   const [usernames, setUsernames] = useState<Record<string, string>>({});
   const [connectModalVisible, setConnectModalVisible] = useState(false);
@@ -320,11 +338,19 @@ export default function Contact({
     const dayPrefs = getCurrentDayPreferences();
     const isCallPlatform = platform === "Call" || platform === "phone";
     if (isCallPlatform && !dayPrefs.calls) {
-      Alert.alert("Not Allowed", "Calls are turned off for today in Weekly Preferences.");
+      showDialog({
+        title: "Calls paused today",
+        message: "Calls are turned off for today in Weekly Preferences.",
+        tone: "warning",
+      });
       return;
     }
     if (!isCallPlatform && !dayPrefs.messages) {
-      Alert.alert("Not Allowed", "Messages are turned off for today in Weekly Preferences.");
+      showDialog({
+        title: "Messages paused today",
+        message: "Messages are turned off for today in Weekly Preferences.",
+        tone: "warning",
+      });
       return;
     }
 
@@ -354,14 +380,22 @@ export default function Contact({
             });
             setConnectModalVisible(false);
           } catch {
-            Alert.alert(`${platform} not installed`, `Install ${platform} to use this option.`, [
-              { text: "Cancel", style: "cancel" },
-              {
-                text: "Install",
-                onPress: () =>
-                  Linking.openURL(`https://play.google.com/store/apps/details?id=${packageName}`),
-              },
-            ]);
+            showDialog({
+              title: `${platform} not installed`,
+              message: `Install ${platform} to use this option.`,
+              tone: "warning",
+              actions: [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Install",
+                  onPress: () => {
+                    void Linking.openURL(
+                      `https://play.google.com/store/apps/details?id=${packageName}`
+                    );
+                  },
+                },
+              ],
+            });
           }
           return;
         }
@@ -441,7 +475,11 @@ export default function Contact({
       await Linking.openURL(url);
       setConnectModalVisible(false);
     } catch {
-      Alert.alert("Unable to Open", `Could not open ${platform} on this device.`);
+      showDialog({
+        title: "Unable to open",
+        message: `Could not open ${platform} on this device.`,
+        tone: "error",
+      });
     }
   };
 
@@ -469,7 +507,10 @@ export default function Contact({
     const targetPlatform = editUsernameModal.platform;
     setEditUsernameModal(null);
     setUsernameInput("");
-    Alert.alert("Saved", `${targetPlatform} username saved.`);
+    showToast({
+      title: `${targetPlatform} username saved`,
+      tone: "success",
+    });
     if (selectedNumber) {
       setTimeout(() => openSocialMedia(targetPlatform, selectedNumber), 250);
     }
@@ -479,28 +520,23 @@ export default function Contact({
     if (!editUsernameModal) return;
     const existingUsername = getSavedUsername(editUsernameModal.field);
     if (existingUsername && !usernameInput.trim()) {
-      Alert.alert(
-        "Delete Username",
-        `Remove ${editUsernameModal.platform} username?`,
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Delete",
-            style: "destructive",
-            onPress: async () => {
-              const updated = { ...usernames };
-              delete updated[editUsernameModal.field];
-              setUsernames(updated);
-              await AsyncStorage.setItem(
-                `usernames_${contact.id}`,
-                JSON.stringify(updated)
-              );
-              setEditUsernameModal(null);
-              setUsernameInput("");
-            },
-          },
-        ]
-      );
+      showConfirm({
+        title: "Remove username?",
+        message: `Delete the saved ${editUsernameModal.platform} username for ${contact.name}?`,
+        confirmText: "Delete",
+        destructive: true,
+        onConfirm: async () => {
+          const updated = { ...usernames };
+          delete updated[editUsernameModal.field];
+          setUsernames(updated);
+          await AsyncStorage.setItem(
+            `usernames_${contact.id}`,
+            JSON.stringify(updated)
+          );
+          setEditUsernameModal(null);
+          setUsernameInput("");
+        },
+      });
       return;
     }
     await handleSaveUsername();
@@ -510,10 +546,16 @@ export default function Contact({
     <View style={cStyles.swipeContainer}>
       <View style={cStyles.swipeActions} pointerEvents="none">
         {onDelete ? (
-          <Animated.View style={[cStyles.swipeAction, cStyles.deleteSwipeAction, deleteBgStyle]}>
+          <Animated.View
+            style={[
+              cStyles.swipeAction,
+              { backgroundColor: swipeRightColor, alignSelf: "stretch" },
+              deleteBgStyle,
+            ]}
+          >
             <Animated.View style={[cStyles.swipeActionInner, deleteContentStyle]}>
-              <Ionicons name="trash-outline" size={18} color="#FFFFFF" />
-              <Text style={cStyles.swipeActionText}>Delete</Text>
+              <Ionicons name={swipeRightIcon} size={18} color="#FFFFFF" />
+              <Text style={cStyles.swipeActionText}>{swipeRightLabel}</Text>
             </Animated.View>
           </Animated.View>
         ) : (
@@ -538,263 +580,348 @@ export default function Contact({
       </View>
       <GestureDetector gesture={panGesture}>
         <Animated.View style={cardAnimatedStyle}>
-    <TouchableOpacity
-      activeOpacity={1}
-      onPress={toggleExpand}
-      style={[
-        cStyles.card,
-        {
-          backgroundColor: colors.surface,
-          borderColor: isImportant ? COLORS.gold : colors.border,
-          borderWidth: isImportant ? 1.5 : 1,
-          shadowColor: colors.primary,
-        },
-      ]}
-    >
-      <View style={cStyles.row}>
-        <View style={[cStyles.avatar, { backgroundColor: avatarColor }]}>
-          <Text style={cStyles.avatarText}>
-            {(contact.name || "?").charAt(0).toUpperCase()}
-          </Text>
-        </View>
-
-        <View style={{ flex: 1, paddingRight: 8 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Text style={[cStyles.name, { color: colors.text }]} numberOfLines={1}>
-              {contact.name}
-            </Text>
-            {isImportant ? (
-              <View style={[cStyles.miniBadge, { backgroundColor: colors.tintGold }]}>
-                <Text style={[cStyles.miniBadgeText, { color: "#D97706" }]}>VIP</Text>
-              </View>
-            ) : showFavoriteBadge && isFavorite ? (
-              <View style={[cStyles.miniBadge, { backgroundColor: `${COLORS.heart}1A` }]}>
-                <Text style={[cStyles.miniBadgeText, { color: COLORS.heart }]}>FAV</Text>
-              </View>
-            ) : null}
-          </View>
-          {!expanded && contact.phoneNumbers && contact.phoneNumbers.length > 0 && (
-            <Text style={[cStyles.phonePreview, { color: colors.subtext }]} numberOfLines={1}>
-              {contact.phoneNumbers[0].number}
-            </Text>
-          )}
-        </View>
-
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          {onSchedule && contact.phoneNumbers?.[0] ? (
-            <TouchableOpacity
-              onPress={() => onSchedule(contact)}
-              style={cStyles.iconBtn}
-              hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
-              accessibilityRole="button"
-              accessibilityLabel={`Schedule a call with ${contact.name}`}
-            >
-              <Ionicons name="alarm-outline" size={20} color={colors.primary} />
-            </TouchableOpacity>
-          ) : null}
-          {onToggleImportant && (
-            <TouchableOpacity
-              onPress={() => onToggleImportant(contact)}
-              style={cStyles.iconBtn}
-              hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
-            >
-              <Ionicons
-                name={isImportant ? "star" : "star-outline"}
-                size={19}
-                color={isImportant ? COLORS.gold : colors.subtext}
-              />
-            </TouchableOpacity>
-          )}
-          <Ionicons
-            name={expanded ? "chevron-up" : "chevron-down"}
-            size={18}
-            color={colors.subtext}
-          />
-        </View>
-      </View>
-
-      {expanded && (
-        <View style={{ overflow: "hidden" }}>
-          <View style={[cStyles.divider, { backgroundColor: colors.divider }]} />
-          {contact.phoneNumbers && contact.phoneNumbers.length > 0 ? (
-            contact.phoneNumbers.map((phone, idx) => (
-              <View
-                key={`${phone.number}-${idx}`}
-                style={[
-                  cStyles.phoneRow,
-                  idx < (contact.phoneNumbers?.length ?? 0) - 1 && {
-                    borderBottomWidth: 1,
-                    borderBottomColor: colors.divider,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="call-outline"
-                  size={14}
-                  color={colors.subtext}
-                  style={{ marginRight: 6 }}
-                />
-                <Text style={[cStyles.phoneNumber, { color: colors.textSecondary }]}>
-                  {phone.number}
-                </Text>
-                <TouchableOpacity
-                  style={[cStyles.connectBtn, { backgroundColor: colors.primary }]}
-                  onPress={() => {
-                    setSelectedNumber(phone.number);
-                    setConnectModalVisible(true);
-                  }}
-                >
-                  <Text style={cStyles.connectBtnText}>Connect</Text>
-                </TouchableOpacity>
-              </View>
-            ))
-          ) : (
-            <Text style={[cStyles.noPhone, { color: colors.subtext }]}>
-              No phone number
-            </Text>
-          )}
-        </View>
-      )}
-
-      {/* Connect Modal */}
-      <Modal
-        visible={connectModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setConnectModalVisible(false)}
-      >
-        <TouchableOpacity
-          style={[cStyles.modalBackdrop, { backgroundColor: colors.overlay }]}
-          activeOpacity={1}
-          onPress={() => setConnectModalVisible(false)}
-        >
           <TouchableOpacity
             activeOpacity={1}
-            onPress={(e) => e.stopPropagation()}
-            style={[cStyles.connectSheet, { backgroundColor: colors.surface }]}
+            onPress={toggleExpand}
+            style={[
+              cStyles.card,
+              {
+                backgroundColor: colors.surface,
+                borderColor: isImportant ? COLORS.gold : colors.border,
+                borderWidth: isImportant ? 1.5 : 1,
+                shadowColor: colors.primary,
+              },
+            ]}
           >
-            <View style={[cStyles.sheetHandle, { backgroundColor: colors.border }]} />
-            <Text style={[cStyles.connectSheetTitle, { color: colors.text }]}>
-              Connect with {contact.name}
-            </Text>
-            <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
-              {[
-                "Call",
-                "WhatsApp",
-                "WhatsApp Business",
-                "Telegram",
-                "Facebook",
-                "Instagram",
-                "Snapchat",
-                "TikTok",
-                "YouTube",
-                "LinkedIn",
-              ].map((platform) => {
-                const field = `${platform.toLowerCase()}Username`;
-                const savedU = getSavedUsername(field);
-                return (
-                  <TouchableOpacity
-                    key={platform}
-                    style={[cStyles.platformRow, { borderBottomColor: colors.divider }]}
-                    onPress={() => {
-                      if (selectedNumber) openSocialMedia(platform, selectedNumber);
-                    }}
-                  >
-                    <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
-                      {PLATFORM_ICONS[platform]}
-                      <Text style={[cStyles.platformName, { color: colors.text }]}>
-                        {platform}
-                        {savedU ? ` (@${savedU.slice(0, 14)}${savedU.length > 14 ? "…" : ""})` : ""}
-                      </Text>
-                    </View>
-                    {USERNAME_PLATFORMS.has(platform) && (
-                      <TouchableOpacity
-                        style={[cStyles.editUsernameBtn, { backgroundColor: colors.primary }]}
-                        onPress={() => {
-                          setUsernameInput(savedU);
-                          setEditUsernameModal({ platform, field });
-                        }}
-                      >
-                        <Ionicons name="pencil" size={14} color="#fff" />
-                      </TouchableOpacity>
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </TouchableOpacity>
-        </TouchableOpacity>
-      </Modal>
+            <View style={cStyles.row}>
+              <View style={[cStyles.avatar, { backgroundColor: avatarColor }]}>
+                <Text style={cStyles.avatarText}>
+                  {(contact.name || "?").charAt(0).toUpperCase()}
+                </Text>
+              </View>
 
-      {/* Username Edit Modal */}
-      <Modal
-        visible={!!editUsernameModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          setEditUsernameModal(null);
-          setUsernameInput("");
-        }}
-      >
-        <View style={[cStyles.modalOverlay, { backgroundColor: colors.overlay }]}>
-          <View style={[cStyles.usernameCard, { backgroundColor: colors.surface }]}>
-            <Text style={[cStyles.usernameTitle, { color: colors.text }]}>
-              {editUsernameModal && getSavedUsername(editUsernameModal.field)
-                ? `Edit ${editUsernameModal.platform} Username`
-                : `Enter ${editUsernameModal?.platform ?? ""} Username`}
-            </Text>
-            <TextInput
-              value={usernameInput}
-              onChangeText={(t) => {
-                setUsernameInput(t);
-                setUsernameError("");
-              }}
-              placeholder="Username"
-              placeholderTextColor={colors.placeholder}
-              style={[
-                cStyles.usernameInput,
-                {
-                  borderColor: usernameError ? colors.error : colors.border,
-                  color: colors.text,
-                  backgroundColor: colors.input,
-                },
-              ]}
-              autoCapitalize="none"
-            />
-            {!!usernameError && (
-              <Text style={[cStyles.usernameError, { color: colors.error }]}>
-                {usernameError}
-              </Text>
-            )}
-            <View style={{ flexDirection: "row", gap: 10 }}>
-              <TouchableOpacity
-                style={[cStyles.usernameSaveBtn, { backgroundColor: colors.primary }]}
-                onPress={handleEditUsername}
-              >
-                <Text style={{ color: "#fff", fontWeight: "700" }}>
-                  {editUsernameModal && getSavedUsername(editUsernameModal.field)
-                    ? usernameInput.trim()
-                      ? "Update"
-                      : "Delete"
-                    : "Save"}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[cStyles.usernameCancelBtn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
-                onPress={() => {
-                  setEditUsernameModal(null);
-                  setUsernameInput("");
-                }}
-              >
-                <Text style={{ color: colors.textSecondary, fontWeight: "600" }}>
-                  Cancel
-                </Text>
-              </TouchableOpacity>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Text style={[cStyles.name, { color: colors.text }]} numberOfLines={1}>
+                    {contact.name}
+                  </Text>
+                  {isImportant ? (
+                    <View style={[cStyles.miniBadge, { backgroundColor: colors.tintGold }]}>
+                      <Ionicons name="star" size={9} color="#D97706" />
+                      <Text style={[cStyles.miniBadgeText, { color: "#D97706" }]}>VIP</Text>
+                    </View>
+                  ) : showFavoriteBadge && isFavorite ? (
+                    <View style={[cStyles.miniBadge, { backgroundColor: `${COLORS.heart}1A` }]}>
+                      <Ionicons name="heart" size={9} color={COLORS.heart} />
+                      <Text style={[cStyles.miniBadgeText, { color: COLORS.heart }]}>FAV</Text>
+                    </View>
+                  ) : null}
+                </View>
+                {!expanded && (warmthLabel || cadenceLabel) ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3, flexWrap: "wrap" }}>
+                    {warmthLabel ? (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                        <View
+                          style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: 3,
+                            backgroundColor: warmthColor || colors.subtext,
+                          }}
+                        />
+                        <Text style={{ color: warmthColor || colors.subtext, fontSize: 11, fontWeight: "600" }}>
+                          {warmthLabel}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {cadenceLabel ? (
+                      <Text style={{ color: colors.subtext, fontSize: 11, fontWeight: "600" }}>
+                        · {cadenceLabel}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : !expanded && contact.phoneNumbers && contact.phoneNumbers.length > 0 ? (
+                  <Text style={[cStyles.phonePreview, { color: colors.subtext }]} numberOfLines={1}>
+                    {contact.phoneNumbers[0].number}
+                  </Text>
+                ) : null}
+              </View>
+
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                {onReachOut ? (
+                  <TouchableOpacity
+                    onPress={() => onReachOut(contact)}
+                    style={[
+                      cStyles.iconBtn,
+                      {
+                        backgroundColor: isImportant ? colors.tintGold : colors.tintPrimary,
+                        paddingHorizontal: 7,
+                        paddingVertical: 5,
+                        borderRadius: 9,
+                      },
+                    ]}
+                    hitSlop={{ top: 8, right: 6, bottom: 8, left: 6 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Reach out to ${contact.name}`}
+                  >
+                    <Ionicons
+                      name="paper-plane"
+                      size={14}
+                      color={isImportant ? "#D97706" : colors.primary}
+                    />
+                  </TouchableOpacity>
+                ) : null}
+                {onSchedule && contact.phoneNumbers?.[0] ? (
+                  <TouchableOpacity
+                    onPress={() => onSchedule(contact)}
+                    style={cStyles.iconBtn}
+                    hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Schedule a call with ${contact.name}`}
+                  >
+                    <Ionicons name="alarm-outline" size={20} color={colors.primary} />
+                  </TouchableOpacity>
+                ) : null}
+                {onToggleImportant && (
+                  <TouchableOpacity
+                    onPress={() => onToggleImportant(contact)}
+                    style={cStyles.iconBtn}
+                    hitSlop={{ top: 8, right: 8, bottom: 8, left: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={isImportant ? `Remove ${contact.name} from VIPs` : `Mark ${contact.name} as VIP`}
+                  >
+                    <Ionicons
+                      name={isImportant ? "star" : "star-outline"}
+                      size={19}
+                      color={isImportant ? COLORS.gold : colors.subtext}
+                    />
+                  </TouchableOpacity>
+                )}
+                <Ionicons
+                  name={expanded ? "chevron-up" : "chevron-down"}
+                  size={18}
+                  color={colors.subtext}
+                />
+              </View>
             </View>
-          </View>
-        </View>
-      </Modal>
-    </TouchableOpacity>
+
+            {expanded && (
+              <View style={{ overflow: "hidden" }}>
+                <View style={[cStyles.divider, { backgroundColor: colors.divider }]} />
+                {contact.phoneNumbers && contact.phoneNumbers.length > 0 ? (
+                  contact.phoneNumbers.map((phone, idx) => (
+                    <View
+                      key={`${phone.number}-${idx}`}
+                      style={[
+                        cStyles.phoneBlock,
+                        idx < (contact.phoneNumbers?.length ?? 0) - 1 && {
+                          borderBottomWidth: 1,
+                          borderBottomColor: colors.divider,
+                        },
+                      ]}
+                    >
+                      <View style={cStyles.phoneRow}>
+                        <Ionicons
+                          name="call-outline"
+                          size={14}
+                          color={colors.subtext}
+                          style={{ marginRight: 6 }}
+                        />
+                        <Text style={[cStyles.phoneNumber, { color: colors.textSecondary }]}>
+                          {phone.number}
+                        </Text>
+                      </View>
+                      <View style={cStyles.quickConnectRow}>
+                        <TouchableOpacity
+                          style={[cStyles.quickPill, { backgroundColor: "rgba(16,185,129,0.14)" }]}
+                          onPress={() => void openSocialMedia("Call", phone.number)}
+                        >
+                          <Ionicons name="call" size={14} color="#10B981" />
+                          <Text style={[cStyles.quickPillText, { color: "#10B981" }]}>Call</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[cStyles.quickPill, { backgroundColor: "rgba(37,211,102,0.14)" }]}
+                          onPress={() => void openSocialMedia("WhatsApp", phone.number)}
+                        >
+                          <FontAwesome name="whatsapp" size={14} color="#25D366" />
+                          <Text style={[cStyles.quickPillText, { color: "#25D366" }]}>WhatsApp</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[cStyles.quickPill, { backgroundColor: "rgba(34,158,217,0.14)" }]}
+                          onPress={() => void openSocialMedia("Telegram", phone.number)}
+                        >
+                          <FontAwesome name="telegram" size={13} color="#229ED9" />
+                          <Text style={[cStyles.quickPillText, { color: "#229ED9" }]}>TG</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[cStyles.quickPill, { backgroundColor: colors.tintPrimary }]}
+                          onPress={() => {
+                            setSelectedNumber(phone.number);
+                            setConnectModalVisible(true);
+                          }}
+                        >
+                          <Ionicons name="grid-outline" size={13} color={colors.primary} />
+                          <Text style={[cStyles.quickPillText, { color: colors.primary }]}>More</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))
+                ) : (
+                  <Text style={[cStyles.noPhone, { color: colors.subtext }]}>
+                    No phone number
+                  </Text>
+                )}
+              </View>
+            )}
+
+            {/* Connect Modal */}
+            <Modal
+              visible={connectModalVisible}
+              transparent
+              animationType="slide"
+              onRequestClose={() => setConnectModalVisible(false)}
+            >
+              <TouchableOpacity
+                style={[cStyles.modalBackdrop, { backgroundColor: colors.overlay }]}
+                activeOpacity={1}
+                onPress={() => setConnectModalVisible(false)}
+              >
+                <TouchableOpacity
+                  activeOpacity={1}
+                  onPress={(e) => e.stopPropagation()}
+                  style={[
+                    cStyles.connectSheet,
+                    {
+                      backgroundColor: colors.surface,
+                      paddingBottom: Math.max(insets.bottom, 16) + 8,
+                    },
+                  ]}
+                >
+                  <View style={[cStyles.sheetHandle, { backgroundColor: colors.border }]} />
+                  <Text style={[cStyles.connectSheetTitle, { color: colors.text }]}>
+                    Connect with {contact.name}
+                  </Text>
+                  <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+                    {[
+                      "Call",
+                      "WhatsApp",
+                      "WhatsApp Business",
+                      "Telegram",
+                      "Facebook",
+                      "Instagram",
+                      "Snapchat",
+                      "TikTok",
+                      "YouTube",
+                      "LinkedIn",
+                    ].map((platform) => {
+                      const field = `${platform.toLowerCase()}Username`;
+                      const savedU = getSavedUsername(field);
+                      return (
+                        <TouchableOpacity
+                          key={platform}
+                          style={[cStyles.platformRow, { borderBottomColor: colors.divider }]}
+                          onPress={() => {
+                            if (selectedNumber) openSocialMedia(platform, selectedNumber);
+                          }}
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
+                            {PLATFORM_ICONS[platform]}
+                            <Text style={[cStyles.platformName, { color: colors.text }]}>
+                              {platform}
+                              {savedU ? ` (@${savedU.slice(0, 14)}${savedU.length > 14 ? "…" : ""})` : ""}
+                            </Text>
+                          </View>
+                          {USERNAME_PLATFORMS.has(platform) && (
+                            <TouchableOpacity
+                              style={[cStyles.editUsernameBtn, { backgroundColor: colors.primary }]}
+                              onPress={() => {
+                                setUsernameInput(savedU);
+                                setEditUsernameModal({ platform, field });
+                              }}
+                            >
+                              <Ionicons name="pencil" size={14} color="#fff" />
+                            </TouchableOpacity>
+                          )}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </TouchableOpacity>
+              </TouchableOpacity>
+            </Modal>
+
+            {/* Username Edit Modal */}
+            <Modal
+              visible={!!editUsernameModal}
+              transparent
+              animationType="fade"
+              onRequestClose={() => {
+                setEditUsernameModal(null);
+                setUsernameInput("");
+              }}
+            >
+              <KeyboardAvoidingView
+                behavior={Platform.OS === "ios" ? "padding" : "height"}
+                style={[cStyles.modalOverlay, { backgroundColor: colors.overlay }]}
+              >
+                <View style={[cStyles.usernameCard, { backgroundColor: colors.surface }]}>
+                  <Text style={[cStyles.usernameTitle, { color: colors.text }]}>
+                    {editUsernameModal && getSavedUsername(editUsernameModal.field)
+                      ? `Edit ${editUsernameModal.platform} Username`
+                      : `Enter ${editUsernameModal?.platform ?? ""} Username`}
+                  </Text>
+                  <TextInput
+                    value={usernameInput}
+                    onChangeText={(t) => {
+                      setUsernameInput(t);
+                      setUsernameError("");
+                    }}
+                    placeholder="Username"
+                    placeholderTextColor={colors.placeholder}
+                    style={[
+                      cStyles.usernameInput,
+                      {
+                        borderColor: usernameError ? colors.error : colors.border,
+                        color: colors.text,
+                        backgroundColor: colors.input,
+                      },
+                    ]}
+                    autoCapitalize="none"
+                  />
+                  {!!usernameError && (
+                    <Text style={[cStyles.usernameError, { color: colors.error }]}>
+                      {usernameError}
+                    </Text>
+                  )}
+                  <View style={{ flexDirection: "row", gap: 10 }}>
+                    <TouchableOpacity
+                      style={[cStyles.usernameSaveBtn, { backgroundColor: colors.primary }]}
+                      onPress={handleEditUsername}
+                    >
+                      <Text style={{ color: "#fff", fontWeight: "700" }}>
+                        {editUsernameModal && getSavedUsername(editUsernameModal.field)
+                          ? usernameInput.trim()
+                            ? "Update"
+                            : "Delete"
+                          : "Save"}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[cStyles.usernameCancelBtn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
+                      onPress={() => {
+                        setEditUsernameModal(null);
+                        setUsernameInput("");
+                      }}
+                    >
+                      <Text style={{ color: colors.textSecondary, fontWeight: "600" }}>
+                        Cancel
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </KeyboardAvoidingView>
+            </Modal>
+          </TouchableOpacity>
         </Animated.View>
       </GestureDetector>
     </View>
@@ -830,10 +957,10 @@ const cStyles = StyleSheet.create({
     borderRadius: 16,
     padding: 14,
     marginBottom: 10,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 1,
   },
   row: { flexDirection: "row", alignItems: "center" },
   avatar: {
@@ -847,6 +974,9 @@ const cStyles = StyleSheet.create({
   avatarText: { fontSize: 18, fontWeight: "700", color: "#fff" },
   name: { fontSize: 15.5, fontWeight: "700", flexShrink: 1 },
   miniBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
@@ -859,8 +989,19 @@ const cStyles = StyleSheet.create({
   phonePreview: { fontSize: 12.5, marginTop: 2 },
   iconBtn: { padding: 2 },
   divider: { height: 1, marginVertical: 10 },
-  phoneRow: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
-  phoneNumber: { flex: 1, fontSize: 14 },
+  phoneBlock: { paddingVertical: 6 },
+  phoneRow: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
+  phoneNumber: { flex: 1, fontSize: 13.5, fontWeight: "600" },
+  quickConnectRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  quickPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 11,
+    borderRadius: 10,
+  },
+  quickPillText: { fontSize: 12, fontWeight: "700" },
   connectBtn: { paddingVertical: 7, paddingHorizontal: 14, borderRadius: 10 },
   connectBtnText: { color: "#fff", fontWeight: "700", fontSize: 13 },
   noPhone: { fontSize: 14, fontStyle: "italic", paddingVertical: 6 },

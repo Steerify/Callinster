@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useState } from "react";
 import {
-  Alert,
   ImageBackground,
   Modal,
   Platform,
@@ -12,20 +11,25 @@ import {
   View,
 } from "react-native";
 import { COLORS } from "../constants/theme";
+import { useDialog } from "../contexts/DialogContext";
 import { useSubscription } from "../contexts/SubscriptionContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { BillingCycle, SubscriptionTier } from "../types/callinster";
 
 const eliteBanner = require("../assets/images/banners/banner-elite.png");
-const TIER_ORDER: Record<SubscriptionTier, number> = { basic: 0, premium: 1, elite: 2 };
 
 interface SubscriptionModalProps {
   visible: boolean;
   onClose: () => void;
 }
 
+const FALLBACK_PRICES: Record<Exclude<SubscriptionTier, "basic">, Record<BillingCycle, string>> = {
+  premium: { monthly: "$1.99 / month", yearly: "$14.99 / year" },
+  elite: { monthly: "$1.99 / month", yearly: "$14.99 / year" },
+};
+
 const PLAN_CONFIG: {
-  id: SubscriptionTier;
+  id: "basic" | "elite";
   name: string;
   tagline: string;
   accent: string;
@@ -34,41 +38,30 @@ const PLAN_CONFIG: {
 }[] = [
   {
     id: "basic",
-    name: "Basic",
-    tagline: "Essential daily connection curation",
+    name: "Free",
+    tagline: "All core features included at no cost",
     accent: "#64748B",
     features: [
       "5 curated contacts daily",
-      "Up to 5 VIP contacts",
-      "5 deletes per day",
       "Free contact search",
-      "No Favorites list",
-    ],
-  },
-  {
-    id: "premium",
-    name: "Premium",
-    tagline: "More freedom & instant contact search",
-    accent: "#3B82F6",
-    badge: "POPULAR",
-    features: [
-      "Everything in Basic",
-      "10 deletes per day",
-      "Priority mood-aware reminders",
+      "Favorites & VIP lists unlocked",
+      "Smart rotation & mood reminders",
+      "10 skips per day (+ watch short ad for more)",
+      "Supported by ads",
     ],
   },
   {
     id: "elite",
-    name: "Elite",
-    tagline: "The complete networking powerhouse",
+    name: "Callinster Pro",
+    tagline: "Ad-free, distraction-free & unlimited",
     accent: "#D97706",
     badge: "BEST VALUE",
     features: [
-      "Unlimited deletes per day",
-      "Favorites tab & unlimited favorites",
+      "Everything in Free",
+      "100% ad-free & distraction-free experience",
+      "Unlimited skips per day (swap today's list freely)",
+      "Priority mood-aware & birthday reminders",
       "Full notification customization",
-      "Ad-free & distraction-free experience",
-      "Annual birthday reminders",
     ],
   },
 ];
@@ -91,48 +84,57 @@ export default function SubscriptionModal({
     paymentsConfigured,
     getPlanPrice,
     purchasePlan,
+    refreshProducts,
     manageSubscription,
     restoreSubscription,
   } = useSubscription();
   const isPaystack = paymentProvider === "paystack";
   const storeName = isPaystack ? "Paystack" : "Google Play";
+  const { showDialog } = useDialog();
 
   const [selectedCycle, setSelectedCycle] = useState<BillingCycle>(activeCycle);
 
   // The saved plan loads asynchronously after mount, so re-sync the toggle
   // with the active billing cycle each time the sheet is opened.
   useEffect(() => {
-    if (visible) setSelectedCycle(activeCycle);
-  }, [visible, activeCycle]);
+    if (visible) {
+      setSelectedCycle(activeCycle);
+      if (!isPaystack) void refreshProducts();
+    }
+  }, [visible, activeCycle, isPaystack, refreshProducts]);
 
   const handleManage = async () => {
     try {
       await manageSubscription();
     } catch (error) {
       console.error(`Could not open ${storeName} subscription management:`, error);
-      Alert.alert(
-        "Could not open subscriptions",
-        error instanceof Error ? error.message : `Open ${storeName} to manage your subscription.`
-      );
+      showDialog({
+        title: "Could not open subscriptions",
+        message: error instanceof Error ? error.message : `Open ${storeName} to manage your subscription.`,
+        tone: "error",
+      });
     }
   };
 
   const handleRestore = async () => {
     try {
       const restored = await restoreSubscription();
-      Alert.alert(
-        restored === "basic" ? "No Active Subscription" : "Subscription Restored",
-        restored === "basic"
-          ? isPaystack
-            ? "No active subscription was found for this account. If you just paid, wait a minute and try again."
-            : "No active Google Play subscription was found."
-          : `Active plan: ${restored.charAt(0).toUpperCase() + restored.slice(1)}`
-      );
+      showDialog({
+        title: restored === "basic" ? "No Active Subscription" : "Subscription Restored",
+        message:
+          restored === "basic"
+            ? isPaystack
+              ? "No active subscription was found for this account. If you just paid, wait a minute and try again."
+              : "No active Google Play subscription was found."
+            : `Active plan: ${restored.charAt(0).toUpperCase() + restored.slice(1)}`,
+        tone: restored === "basic" ? "info" : "success",
+      });
     } catch (error) {
-      Alert.alert(
-        "Restore failed",
-        error instanceof Error ? error.message : "Please try restoring your purchase again."
-      );
+      showDialog({
+        title: "Restore failed",
+        message: error instanceof Error ? error.message : "Please try restoring your purchase again.",
+        tone: "error",
+      });
     }
   };
 
@@ -142,10 +144,11 @@ export default function SubscriptionModal({
       await purchasePlan(tier, selectedCycle);
     } catch (error) {
       console.error(`Could not complete ${storeName} purchase:`, error);
-      Alert.alert(
-        "Purchase unavailable",
-        error instanceof Error ? error.message : "Please try selecting the plan again."
-      );
+      showDialog({
+        title: "Purchase unavailable",
+        message: error instanceof Error ? error.message : "Please try selecting the plan again.",
+        tone: "warning",
+      });
     }
   };
 
@@ -171,7 +174,7 @@ export default function SubscriptionModal({
                 <Text style={sStyles.bannerTitle}>Choose Your Plan</Text>
                 <Text style={sStyles.bannerSub}>
                   Current plan:{" "}
-                  {activeTier.charAt(0).toUpperCase() + activeTier.slice(1)}
+                  {activeTier === "basic" ? "Free" : "Callinster Pro"}
                   {isTrial ? " (5-Month Giveaway)" : ""}
                   {expiresAt
                     ? ` · Active through ${new Date(expiresAt).toLocaleDateString()}`
@@ -208,7 +211,7 @@ export default function SubscriptionModal({
                       { color: selected ? "#FFFFFF" : colors.textSecondary },
                     ]}
                   >
-                    {cycle === "monthly" ? "Monthly" : "Yearly (Save 30%)"}
+                    {cycle === "monthly" ? "Monthly" : "Yearly (Save 37%)"}
                   </Text>
                 </TouchableOpacity>
               );
@@ -217,14 +220,16 @@ export default function SubscriptionModal({
 
           <Text style={[sStyles.freeSearchNote, { color: colors.textSecondary }]}>
             {isEliteExempt
-              ? "Elite access is included for this verified account. No payment is required."
+              ? "Callinster Pro access is included for this verified account. No payment is required."
               : isPaystack
                 ? paymentsConfigured
-                  ? "Pay securely with card, bank or USSD on Paystack's checkout page. Plans renew automatically and you can cancel anytime. Contact search remains free."
-                  : "Paid plans are coming soon. Contact search remains free."
+                  ? "Every core feature is free. Upgrade to Pro to remove ads and unlock unlimited skips. Plans renew automatically and you can cancel anytime."
+                  : "Callinster Pro is coming soon. All core features remain free."
                 : Platform.OS === "android"
-                  ? "Subscriptions are charged by Google Play. Contact search remains free."
-                  : "Google Play subscriptions are available on Android. Contact search remains free."}
+                  ? paymentsConfigured
+                    ? "Every core feature is free. Pay securely with Google Pay, card, or Play balance via Google Play to go ad-free and unlock unlimited skips."
+                    : "Google Play billing verification URL is not configured for this build yet. All core features remain free."
+                  : "Google Play subscriptions are available on Android. All core features remain free."}
           </Text>
           {billingError ? (
             <Text accessibilityRole="alert" style={[sStyles.billingStatus, { color: colors.error }]}>
@@ -241,21 +246,18 @@ export default function SubscriptionModal({
             contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: 20 }}
           >
             {PLAN_CONFIG.map((plan) => {
-              const isCurrent = activeTier === plan.id;
+              const isPro = activeTier !== "basic";
+              const isCurrent = plan.id === "basic" ? !isPro : isPro;
               const price = getPlanPrice(plan.id, selectedCycle) ??
                 (plan.id === "basic"
                   ? "Free"
                   : isPaystack && !paymentsConfigured
                     ? "Coming soon"
-                    : `Loading from ${storeName}`);
+                    : FALLBACK_PRICES[plan.id][selectedCycle]);
               const isEliteCard = plan.id === "elite";
               const cardBg = isEliteCard ? colors.tintGold : colors.card;
               const isPaidPlan = plan.id !== "basic";
-              // Paystack lets an active Premium or giveaway member buy a higher tier
-              // directly; the server stops the old plan's renewals after an upgrade.
-              const canUpgrade =
-                isPaystack && isPaidPlan && TIER_ORDER[plan.id] > TIER_ORDER[activeTier];
-              const paidPlanActive = activeTier !== "basic" && !isEliteExempt && !canUpgrade;
+              const paidPlanActive = isPro && !isEliteExempt;
 
               return (
                 <View
@@ -363,7 +365,7 @@ export default function SubscriptionModal({
                         }}
                       >
                         {isEliteExempt
-                          ? "Elite access included"
+                          ? "Pro access included"
                           : isTrial
                             ? "Giveaway access active"
                             : isPaidPlan
@@ -375,7 +377,7 @@ export default function SubscriptionModal({
                     <View style={sStyles.activeFooter}>
                       <Ionicons name="shield-checkmark" size={16} color={plan.accent} />
                       <Text style={{ color: plan.accent, fontWeight: "700", fontSize: 13 }}>
-                        Elite access included
+                        Pro access included
                       </Text>
                     </View>
                   ) : paidPlanActive ? (
@@ -398,10 +400,10 @@ export default function SubscriptionModal({
                         {
                           borderColor: colors.primary,
                           backgroundColor: colors.surface,
-                          opacity: isProcessingPurchase || (isPaidPlan && !getPlanPrice(plan.id, selectedCycle)) ? 0.55 : 1,
+                          opacity: isProcessingPurchase ? 0.55 : 1,
                         },
                       ]}
-                      disabled={!isPaidPlan || isProcessingPurchase || !getPlanPrice(plan.id, selectedCycle)}
+                      disabled={!isPaidPlan || isProcessingPurchase}
                       onPress={() => {
                         if (plan.id !== "basic") void handlePurchase(plan.id);
                       }}
@@ -409,9 +411,7 @@ export default function SubscriptionModal({
                       <Text style={{ color: colors.primary, fontWeight: "700", fontSize: 13 }}>
                         {isProcessingPurchase
                           ? "Processing…"
-                          : canUpgrade && activeTier !== "basic"
-                            ? `Upgrade to ${plan.name}`
-                            : `Subscribe to ${plan.name}`}
+                          : `Upgrade to ${plan.name}`}
                       </Text>
                     </TouchableOpacity>
                   )}

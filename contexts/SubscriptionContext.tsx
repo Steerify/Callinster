@@ -30,13 +30,17 @@ const ELITE_EXEMPT_EMAIL = "okechukwupeter10@gmail.com";
 const BILLING_API_URL = process.env.EXPO_PUBLIC_BILLING_API_URL?.replace(/\/+$/, "");
 
 /**
- * Which checkout sells paid plans. Paystack is the default; set
- * EXPO_PUBLIC_PAYMENT_PROVIDER=google-play for builds that must use Play Billing
- * (Google Play requires Play Billing for digital subscriptions sold in Play-distributed apps).
+ * Which checkout sells paid plans. Android defaults to Google Play Billing
+ * (which includes Google Pay, cards, and Play balance) unless
+ * EXPO_PUBLIC_PAYMENT_PROVIDER=paystack is explicitly set.
  */
 export type PaymentProvider = "paystack" | "google-play";
 export const PAYMENT_PROVIDER: PaymentProvider =
-  process.env.EXPO_PUBLIC_PAYMENT_PROVIDER === "google-play" ? "google-play" : "paystack";
+  process.env.EXPO_PUBLIC_PAYMENT_PROVIDER === "paystack"
+    ? "paystack"
+    : Platform.OS === "android" || process.env.EXPO_PUBLIC_PAYMENT_PROVIDER === "google-play"
+      ? "google-play"
+      : "paystack";
 const PAYSTACK_PENDING_KEY = "@callinster/paystack-pending";
 const PAYSTACK_RETURN_URL = "callinster://paystack";
 const PAYSTACK_STILL_PROCESSING = new Set(["ongoing", "pending", "processing", "queued"]);
@@ -149,6 +153,7 @@ interface SubscriptionContextProps {
   claimGiveaway: (tier: Exclude<SubscriptionTier, "basic">) => Promise<void>;
   declineGiveaway: () => Promise<void>;
   purchasePlan: (tier: Exclude<SubscriptionTier, "basic">, cycle: BillingCycle) => Promise<void>;
+  refreshProducts: () => Promise<void>;
   manageSubscription: () => Promise<void>;
   restoreSubscription: () => Promise<SubscriptionTier>;
 }
@@ -160,9 +165,9 @@ const SubscriptionContext = createContext<SubscriptionContextProps>({
   trialUsed: false,
   expiresAt: null,
   loading: false,
-  deletesLimit: ALL_FEATURES_FREE_OVERRIDE ? Infinity : 5,
-  canUseSearch: ALL_FEATURES_FREE_OVERRIDE,
-  canUseFavorites: ALL_FEATURES_FREE_OVERRIDE,
+  deletesLimit: ALL_FEATURES_FREE_OVERRIDE ? Infinity : 10,
+  canUseSearch: true,
+  canUseFavorites: true,
   isAdFree: ALL_FEATURES_FREE_OVERRIDE,
   isEliteExempt: false,
   allFeaturesFree: ALL_FEATURES_FREE_OVERRIDE,
@@ -177,6 +182,7 @@ const SubscriptionContext = createContext<SubscriptionContextProps>({
   claimGiveaway: async () => { },
   declineGiveaway: async () => { },
   purchasePlan: async () => { },
+  refreshProducts: async () => { },
   manageSubscription: async () => { },
   restoreSubscription: async () => "basic",
 });
@@ -676,13 +682,20 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => clearTimeout(timer);
   }, [state.expiresAt, loadSubscription]);
 
-  useEffect(() => {
+  const refreshProducts = useCallback(async () => {
     if (PAYMENT_PROVIDER !== "google-play" || !connected || Platform.OS !== "android") return;
-    fetchProducts({ skus: ALL_PRODUCT_IDS, type: "subs" }).catch((error: unknown) => {
+    try {
+      await fetchProducts({ skus: ALL_PRODUCT_IDS, type: "subs" });
+      setBillingError(null);
+    } catch (error) {
       console.error("Could not load Google Play subscription products:", error);
       setBillingError("Plans could not be loaded from Google Play. Please try again later.");
-    });
+    }
   }, [connected, fetchProducts]);
+
+  useEffect(() => {
+    void refreshProducts();
+  }, [refreshProducts]);
 
   useEffect(() => {
     if (!pendingPurchase) return;
@@ -787,12 +800,27 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     if (Platform.OS !== "android") {
       throw new Error("Google Play subscriptions are available in the Android app.");
     }
+    if (!BILLING_API_URL) {
+      throw new Error("Billing verification is not configured for this build (EXPO_PUBLIC_BILLING_API_URL is missing).");
+    }
     if (!connected) throw new Error("Google Play Billing is not connected yet. Try again shortly.");
     const productId = PRODUCT_IDS[tier][cycle];
-    const product = subscriptions.find((item) => item.id === productId);
+    let product = subscriptions.find((item) => item.id === productId);
+    if (!product) {
+      try {
+        const fetched = await fetchProducts({ skus: ALL_PRODUCT_IDS, type: "subs" });
+        if (Array.isArray(fetched)) {
+          product = fetched.find((item) => item.id === productId);
+        }
+      } catch {
+        // Fall through to the availability check below.
+      }
+    }
     const offer = product?.subscriptionOffers?.find((item) => item.offerTokenAndroid);
     if (!offer?.offerTokenAndroid) {
-      throw new Error("This plan is not available in Google Play yet. Check the Play Console product and base-plan setup.");
+      throw new Error(
+        "This plan is not available in Google Play yet. Make sure the app is installed from Play Console Internal Testing and the subscription product is active."
+      );
     }
     const obfuscatedAccountId = await getObfuscatedAccountId();
     setBillingError(null);
@@ -816,6 +844,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [
     callBillingApi,
     connected,
+    fetchProducts,
     getObfuscatedAccountId,
     isEliteExempt,
     loadSubscription,
@@ -923,13 +952,11 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [paystackPlans, subscriptions]);
 
   const effectiveTier = isEliteExempt ? "elite" : state.tier;
-  const deletesLimit = ALL_FEATURES_FREE_OVERRIDE
-    ? Infinity
-    : effectiveTier === "elite"
-      ? Infinity
-      : effectiveTier === "premium"
-        ? 10
-        : 5;
+  const isPro = effectiveTier !== "basic";
+  // Generous free model: all core features (including Favorites & search) are free.
+  // Free users get 10 deletes/day (+ rewarded ads for bonus deletes); Pro unlocks
+  // ad-free usage and unlimited deletes. Both legacy "premium" and "elite" map to Pro.
+  const deletesLimit = ALL_FEATURES_FREE_OVERRIDE || isPro ? Infinity : 10;
 
   return (
     <SubscriptionContext.Provider
@@ -942,8 +969,8 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
         loading,
         deletesLimit,
         canUseSearch: true,
-        canUseFavorites: ALL_FEATURES_FREE_OVERRIDE || effectiveTier === "elite",
-        isAdFree: effectiveTier !== "basic",
+        canUseFavorites: true,
+        isAdFree: isPro,
         isEliteExempt,
         allFeaturesFree: ALL_FEATURES_FREE_OVERRIDE,
         billingError,
@@ -957,6 +984,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
         claimGiveaway,
         declineGiveaway,
         purchasePlan,
+        refreshProducts,
         manageSubscription,
         restoreSubscription,
       }}

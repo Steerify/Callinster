@@ -12,7 +12,7 @@
       "distribution": "internal",
       "environment": "preview",
       "env": {
-        "EXPO_PUBLIC_ADMOB_TEST_ADS": "true"
+        "EXPO_PUBLIC_PAYMENT_PROVIDER": "google-play"
       },
       "android": {
         "buildType": "apk"

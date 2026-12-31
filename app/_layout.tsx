@@ -8,6 +8,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import InitialLayout from "../components/initialLayout";
 import { AdMobProvider } from "../components/AdMob";
+import { DialogProvider } from "../contexts/DialogContext";
 import { SubscriptionProvider } from "../contexts/SubscriptionContext";
 import { ThemeProvider } from "../contexts/ThemeContext";
 
@@ -53,11 +54,13 @@ export default function RootLayout() {
       >
         <SafeAreaProvider>
           <ThemeProvider>
-            <SubscriptionProvider>
-              <AdMobProvider>
-                <InitialLayout />
-              </AdMobProvider>
-            </SubscriptionProvider>
+            <DialogProvider>
+              <SubscriptionProvider>
+                <AdMobProvider>
+                  <InitialLayout />
+                </AdMobProvider>
+              </SubscriptionProvider>
+            </DialogProvider>
           </ThemeProvider>
         </SafeAreaProvider>
       </ClerkProvider>

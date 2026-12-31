@@ -1,21 +1,27 @@
+import { useUser } from "@clerk/clerk-expo";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import DateTimePicker, { DateTimePickerEvent } from "@react-native-community/datetimepicker";
+import DateTimePicker, {
+  DateTimePickerAndroid,
+  DateTimePickerEvent,
+} from "@react-native-community/datetimepicker";
 import * as Contacts from "expo-contacts";
 import * as Device from "expo-device";
 import * as IntentLauncher from "expo-intent-launcher";
 import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
+  BackHandler,
   FlatList,
   Image,
   ImageBackground,
+  KeyboardAvoidingView,
   Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -29,46 +35,61 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 // Canonical component imports
 import CallinsterCarousel from "../../components/aboutCallinster";
-import { AdMobBanner, AppOpenAdOnLaunch, RewardedAdButton, useAds } from "../../components/AdMob";
+import { AppOpenAdOnLaunch, RewardedAdButton, useAds } from "../../components/AdMob";
 import Carousel from "../../components/Carousel";
 import Contact from "../../components/Contact";
 import Loader from "../../components/Loader";
 import NotificationHistoryModal from "../../components/NotificationHistoryModal";
 import SubscriptionModal from "../../components/SubscriptionModal";
 import { ThemeSwitch } from "../../components/ThemeSwitch";
+import VipQuickBar from "../../components/VipQuickBar";
+import VipReachOutSheet, { ReachOutTarget } from "../../components/VipReachOutSheet";
 
 // Context imports
+import { useDialog } from "../../contexts/DialogContext";
 import { useSubscription } from "../../contexts/SubscriptionContext";
 import { useTheme } from "../../contexts/ThemeContext";
 
 // Utility imports
 import { COLORS } from "../../constants/theme";
-import { styles } from "../../styles/feed.styles";
-import {
-  buildCuratedBatch,
-  getImportantContactIds,
-  MAX_BASIC_VIP_CONTACTS,
-  pickReplacementContact,
-  setVipContacts,
-} from "../../utils/contactRotation";
-import {
-  getNotificationHistory,
-  markNotificationStatus,
-  recordNotificationEvent,
-  reconcileExpiredNotifications,
-  syncAISpecialReminders,
-  syncBirthdayNotifications,
-  onNotificationSettingsChanged,
-  syncSmartNotifications,
-  syncVipNotifications,
-} from "../../utils/notificationEngine";
+import type { BirthdayReminder, MyContact, UserMood } from "../../types/callinster";
 import {
   aiGenerateHomeBanner,
   aiGenerateMotivationalQuote,
   HomeBannerCopy,
 } from "../../utils/ai";
+import {
+  buildCuratedBatch,
+  getImportantContactIds,
+  pickReplacementContact,
+  setVipContacts,
+} from "../../utils/contactRotation";
+import {
+  restoreCompactVaultFromSecureStoreIfEmpty,
+  syncVaultToPhoneIfLinked,
+} from "../../utils/localBackup";
+import {
+  getNotificationHistory,
+  getUserMood,
+  markNotificationStatus,
+  MOOD_OPTIONS,
+  onNotificationSettingsChanged,
+  reconcileExpiredNotifications,
+  recordNotificationEvent,
+  registerVipNotificationCategory,
+  scheduleVipSnooze,
+  syncAISpecialReminders,
+  syncBirthdayNotifications,
+  syncSmartNotifications,
+  syncVipNotifications,
+  VIP_ACTION_CALL,
+  VIP_ACTION_SNOOZE_1H,
+  VIP_ACTION_WHATSAPP,
+  VIP_NOTIFICATION_CATEGORY,
+} from "../../utils/notificationEngine";
 import { getOccasions } from "../../utils/occasions";
-import type { BirthdayReminder, MyContact } from "../../types/callinster";
+import { getInteractions, Interaction, recordInteraction } from "../../utils/userInsights";
+import { getVipPreferences, VipPreferenceMap } from "../../utils/vipPreferences";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -88,11 +109,12 @@ type ScheduledCall = {
 };
 
 type NotificationData = {
-  app: string;
-  contact: string;
+  app?: string;
+  contact?: string;
   contactId?: string;
   contactName?: string;
-  type: string;
+  type?: string;
+  vip?: boolean;
   preview?: boolean;
 };
 
@@ -194,6 +216,38 @@ const getAppStoreLink = (appId: string): string => {
   return links[appId] || "https://www.google.com";
 };
 
+const getDefaultScheduleTime = (): Date => {
+  const next = new Date(Date.now() + 60 * 60 * 1000);
+  const roundedMinutes = Math.ceil(next.getMinutes() / 5) * 5;
+  next.setMinutes(roundedMinutes, 0, 0);
+  return next;
+};
+
+const getQuickPresetDate = (preset: "1h" | "3h" | "tonight" | "tomorrow"): Date => {
+  const now = new Date();
+  if (preset === "1h") {
+    return getDefaultScheduleTime();
+  }
+  if (preset === "3h") {
+    const next = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+    const roundedMinutes = Math.ceil(next.getMinutes() / 5) * 5;
+    next.setMinutes(roundedMinutes, 0, 0);
+    return next;
+  }
+  if (preset === "tonight") {
+    const next = new Date(now);
+    next.setHours(19, 0, 0, 0);
+    if (next.getTime() <= now.getTime() + 5 * 60 * 1000) {
+      next.setDate(next.getDate() + 1);
+    }
+    return next;
+  }
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(10, 0, 0, 0);
+  return tomorrow;
+};
+
 const formatDisplayDateTime = (date: Date): string =>
   date.toLocaleString("en-US", {
     month: "short", day: "numeric", year: "numeric",
@@ -287,10 +341,18 @@ Notifications.setNotificationHandler({
 
 export default function Index() {
   const { colors } = useTheme();
+  const { user } = useUser();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { canUseSearch, canUseFavorites, deletesLimit, tier } = useSubscription();
   const { showInterstitialIfReady } = useAds();
+  const { showDialog, showConfirm, showToast } = useDialog();
   const deletesSinceInterstitial = useRef(0);
+  const refreshCountRef = useRef(0);
+  const [contactsPermissionDenied, setContactsPermissionDenied] = useState(false);
+  const [contactsCanAskAgain, setContactsCanAskAgain] = useState(true);
+  const [currentMood, setCurrentMood] = useState<UserMood>("happy");
+  const [showSwipeHint, setShowSwipeHint] = useState(true);
 
   // Core data
   const [allContacts, setAllContacts] = useState<MyContact[]>([]);
@@ -322,6 +384,10 @@ export default function Index() {
   const [selectedBirthdayContact, setSelectedBirthdayContact] = useState<MyContact | null>(null);
   const [birthdayDate, setBirthdayDate] = useState(new Date());
   const [showBirthdayPicker, setShowBirthdayPicker] = useState(false);
+  const [connectFromNotification, setConnectFromNotification] = useState<ReachOutTarget | null>(null);
+  const [interactions, setInteractions] = useState<Interaction[]>([]);
+  const [vipPrefs, setVipPrefs] = useState<VipPreferenceMap>({});
+  const [skipStats, setSkipStats] = useState<{ used: number; bonus: number }>({ used: 0, bonus: 0 });
 
   // Avoid prefix filters
   const [avoidPrefixes, setAvoidPrefixes] = useState<string[]>([]);
@@ -335,12 +401,11 @@ export default function Index() {
 
   // Call scheduler state
   const [contactInput, setContactInput] = useState("");
-  const [selectedApp, setSelectedApp] = useState<string | null>(null);
-  const [date, setDate] = useState(new Date());
-  const [time, setTime] = useState(new Date());
+  const [selectedApp, setSelectedApp] = useState<string | null>("phone");
+  const [date, setDate] = useState<Date>(() => getDefaultScheduleTime());
+  const [time, setTime] = useState<Date>(() => getDefaultScheduleTime());
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showTimePicker, setShowTimePicker] = useState(false);
-  const [mode, setMode] = useState<"date" | "time">("date");
   const [isScheduling, setIsScheduling] = useState(false);
   const [contactPickerMode, setContactPickerMode] = useState<ContactPickerMode>("manual");
   const [contactSearchQuery, setContactSearchQuery] = useState("");
@@ -500,13 +565,11 @@ export default function Index() {
       icon: "sparkles" as keyof typeof Ionicons.glyphMap,
       bgImage: require("../../assets/images/banners/banner-motivation.png") as number,
     },
-    ...(tier === "elite" ? [] : [{
+    ...(tier !== "basic" ? [] : [{
       key: "plan-promo",
-      title: tier === "premium" ? "Remember every birthday" : "More room to connect",
-      subtitle: tier === "premium"
-        ? "Explore Elite birthday reminders and ad-free use."
-        : "See higher delete limits and ad-free plans.",
-      badge: "CALLINSTER PLANS",
+      title: "Go ad-free with Pro",
+      subtitle: "Remove all ads and get unlimited daily skips.",
+      badge: "CALLINSTER PRO",
       action: () => setShowSubscriptionModal(true),
       textColor: "#fff",
       icon: "sparkles" as keyof typeof Ionicons.glyphMap,
@@ -535,9 +598,18 @@ export default function Index() {
       finalStatus = status;
     }
     if (finalStatus !== "granted") {
-      Alert.alert("Permission Required", "Please enable notifications to schedule calls");
+      showDialog({
+        title: "Notifications Disabled",
+        message: "Enable notifications in Settings so Callinster can remind you when it's time to call.",
+        tone: "notification",
+        actions: [
+          { text: "Cancel", style: "cancel" },
+          { text: "Open Settings", onPress: () => { void Linking.openSettings(); } },
+        ],
+      });
       return false;
     }
+    await registerVipNotificationCategory();
     if (Platform.OS === "android") {
       await Notifications.setNotificationChannelAsync("call-notifications", {
         name: "Call Notifications",
@@ -548,6 +620,7 @@ export default function Index() {
         name: "VIP Call Notifications",
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
     }
     return true;
@@ -558,14 +631,16 @@ export default function Index() {
       const alreadyShown = await AsyncStorage.getItem("batteryOptShown");
       if (alreadyShown) return;
       await AsyncStorage.setItem("batteryOptShown", "true");
-      Alert.alert(
-        "Battery Optimization",
-        "To ensure notifications work reliably, please disable battery optimization for this app.",
-        [
+      showDialog({
+        title: "Keep Reminders Reliable",
+        message: "Turn off battery optimization for Callinster so VIP and scheduled alerts arrive right on time.",
+        tone: "notification",
+        icon: "battery-charging-outline",
+        actions: [
           { text: "Later", style: "cancel" },
-          { text: "Open Settings", onPress: () => Linking.openSettings() },
-        ]
-      );
+          { text: "Open Settings", onPress: () => { void Linking.openSettings(); } },
+        ],
+      });
     }
   };
 
@@ -573,9 +648,19 @@ export default function Index() {
 
   const initiateCall = useCallback(async (appId: string, contact: string) => {
     const app = callingApps.find(a => a.id === appId);
-    if (!app) { Alert.alert("Error", "Selected calling app not found"); return; }
+    if (!app) {
+      showDialog({ title: "App not found", message: "The selected calling app isn't available.", tone: "error" });
+      return;
+    }
     const cleaned = cleanContact(contact, app.requiresUsername || false);
-    if (!cleaned) { Alert.alert("Error", `Invalid ${app.requiresUsername ? "username" : "phone number"}`); return; }
+    if (!cleaned) {
+      showDialog({
+        title: "Invalid contact",
+        message: `Please check the ${app.requiresUsername ? "username" : "phone number"}.`,
+        tone: "warning",
+      });
+      return;
+    }
     let url = "";
     switch (appId) {
       case "phone": url = `tel:${cleaned}`; break;
@@ -592,10 +677,15 @@ export default function Index() {
               packageName,
             });
           } catch {
-            Alert.alert("Error", `${app.name} is not installed. Would you like to install it?`, [
-              { text: "Cancel", style: "cancel" },
-              { text: "Install App", onPress: () => Linking.openURL(getFallbackLink(appId, cleaned)) },
-            ]);
+            showDialog({
+              title: `${app.name} not installed`,
+              message: `Install ${app.name} to reach out using this option.`,
+              tone: "warning",
+              actions: [
+                { text: "Cancel", style: "cancel" },
+                { text: "Install App", onPress: () => { void Linking.openURL(getFallbackLink(appId, cleaned)); } },
+              ],
+            });
           }
           return;
         }
@@ -623,68 +713,168 @@ export default function Index() {
       else { throw new Error("App not installed"); }
     } catch {
       const fallbackUrl = getFallbackLink(appId, cleaned);
-      Alert.alert("Error", `${app.name} is not installed. Would you like to install it?`, [
-        { text: "Cancel", style: "cancel" },
-        { text: "Install App", onPress: () => Linking.openURL(fallbackUrl) },
-      ]);
+      showDialog({
+        title: `${app.name} not installed`,
+        message: `Install ${app.name} to continue with this call.`,
+        tone: "warning",
+        actions: [
+          { text: "Cancel", style: "cancel" },
+          { text: "Install App", onPress: () => { void Linking.openURL(fallbackUrl); } },
+        ],
+      });
     }
-  }, []);
+  }, [showDialog]);
 
   // ─── Notification Listeners ───────────────────────────────────────────────
 
   useEffect(() => {
+    const openTarget = (data: NotificationData, notificationId: string) => {
+      const matched = data.contactId
+        ? allContacts.find((c) => c.id === data.contactId)
+        : undefined;
+      setConnectFromNotification({
+        contactId: data.contactId,
+        name: data.contactName || matched?.name || data.contact || "Contact",
+        phone: data.contact || matched?.phoneNumbers?.[0]?.number,
+        isVip: Boolean(data.vip || data.type === "vip-reminder"),
+        notificationId,
+        contact: matched,
+      });
+    };
+
     // Received while app is in foreground
     const notifSub = Notifications.addNotificationReceivedListener(notification => {
-      const data = notification.request.content.data as NotificationData;
-      if (data.type === "scheduled-call") {
-        const notificationId = notification.request.identifier;
-        Alert.alert(
-          notification.request.content.title || "Call Time!",
-          notification.request.content.body || "Time to make your scheduled call",
-          [
+      const data = (notification.request.content.data || {}) as NotificationData;
+      const notificationId = notification.request.identifier;
+      const isVip = Boolean(data.vip || data.type === "vip-reminder");
+
+      if (data.type === "scheduled-call" || isVip) {
+        if (isVip && !data.app) {
+          // Open the sleek VIP Reach-Out Sheet right away.
+          openTarget(data, notificationId);
+          return;
+        }
+        showDialog({
+          title: notification.request.content.title || (isVip ? "VIP Call Time" : "Call Time!"),
+          message: notification.request.content.body || "Time to make your scheduled call",
+          tone: isVip ? "vip" : "notification",
+          icon: isVip ? "star" : "call",
+          actions: [
             {
               text: "Later",
               style: "cancel",
               onPress: () => void markNotificationStatus(notificationId, "rejected"),
             },
             {
-              text: "Call Now",
+              text: "Choose App",
               onPress: () => {
                 void markNotificationStatus(notificationId, "attended");
-                void initiateCall(data.app, data.contact);
+                openTarget(data, notificationId);
               },
             },
-          ]
-        );
+            {
+              text: isVip ? "Call VIP" : "Call Now",
+              style: isVip ? "vip" : "default",
+              onPress: () => {
+                void markNotificationStatus(notificationId, "attended");
+                if (data.app && data.contact) {
+                  void initiateCall(data.app, data.contact);
+                } else {
+                  openTarget(data, notificationId);
+                }
+              },
+            },
+          ],
+        });
       }
     });
 
-    // User tapped on a notification
+    // User tapped on a notification or one of its native outside-the-app action buttons
     const handleResponse = async (response: Notifications.NotificationResponse) => {
       const notifId = response.notification.request.identifier;
-      if (handledResponseIds.current.has(notifId)) return;
-      handledResponseIds.current.add(notifId);
+      const actionId = response.actionIdentifier;
+      const dedupeKey = `${notifId}:${actionId}`;
+      if (handledResponseIds.current.has(dedupeKey)) return;
+      handledResponseIds.current.add(dedupeKey);
       const data = (response.notification.request.content.data || {}) as NotificationData;
+      const isVip = Boolean(data.vip || data.type === "vip-reminder");
+
+      // Native action button: Snooze 1h (runs outside the app!)
+      if (actionId === VIP_ACTION_SNOOZE_1H) {
+        await markNotificationStatus(notifId, "attended");
+        await scheduleVipSnooze({
+          contactId: data.contactId,
+          contactName: data.contactName || data.contact || "VIP Contact",
+          contactPhone: data.contact,
+          minutes: 60,
+          defaultApp: data.app,
+        });
+        showToast({
+          title: "Snoozed for 1 hour",
+          subtitle: `We'll remind you to reach out to ${data.contactName || "your VIP"}.`,
+          tone: "vip",
+          icon: "time",
+        });
+        return;
+      }
+
+      // Native action button: Call directly from outside the app
+      if (actionId === VIP_ACTION_CALL && data.contact) {
+        await markNotificationStatus(notifId, "attended");
+        if (data.contactId) {
+          void recordInteraction(
+            { id: data.contactId, name: data.contactName || "VIP", phoneNumbers: [{ number: data.contact }] },
+            "Phone"
+          );
+        }
+        await initiateCall("phone", data.contact);
+        return;
+      }
+
+      // Native action button: WhatsApp directly from outside the app
+      if (actionId === VIP_ACTION_WHATSAPP && data.contact) {
+        await markNotificationStatus(notifId, "attended");
+        if (data.contactId) {
+          void recordInteraction(
+            { id: data.contactId, name: data.contactName || "VIP", phoneNumbers: [{ number: data.contact }] },
+            "WhatsApp"
+          );
+        }
+        await initiateCall("whatsapp", data.contact);
+        return;
+      }
 
       if (data.type === "scheduled-call") {
         await markNotificationStatus(notifId, "attended");
-        await initiateCall(data.app, data.contact);
+        if (data.app && data.contact && !isVip) {
+          await initiateCall(data.app, data.contact);
+        } else if (isVip && data.app && data.contact) {
+          await initiateCall(data.app, data.contact);
+        } else {
+          openTarget(data, notifId);
+        }
         setScheduledCalls(prev => {
           const updatedCalls = prev.filter(c => c.notificationId !== notifId);
-          AsyncStorage.setItem("scheduledCalls", JSON.stringify(updatedCalls)).catch(() => {});
+          AsyncStorage.setItem("scheduledCalls", JSON.stringify(updatedCalls)).catch(() => { });
           return updatedCalls;
         });
       } else if (
         data.type === "smart-reminder" ||
+        data.type === "vip-reminder" ||
         data.type === "holiday-reminder" ||
         data.type === "ai-reminder" ||
         data.type === "birthday-reminder"
       ) {
         // Mark as attended in history
         await markNotificationStatus(notifId, "attended");
-        // If a contact phone/app is embedded, initiate the call (never for the settings preview)
-        if (data.contact && data.app && !data.preview) {
-          await initiateCall(data.app, data.contact);
+        if (!data.preview) {
+          // For VIP reminders without an explicit "Always open in [App]" default,
+          // always open the VIP Reach-Out Sheet so the user picks where to reach out.
+          if (data.app && data.contact) {
+            await initiateCall(data.app, data.contact);
+          } else {
+            openTarget(data, notifId);
+          }
         }
       }
     };
@@ -710,7 +900,7 @@ export default function Index() {
       notifSub.remove();
       responseSub.remove();
     };
-  }, [initiateCall]);
+  }, [allContacts, initiateCall, showDialog, showToast]);
 
   // ─── Load data on mount ───────────────────────────────────────────────────
 
@@ -718,6 +908,7 @@ export default function Index() {
     const loadData = async () => {
       await setupNotifications();
       await checkBatteryOptimization();
+      await restoreCompactVaultFromSecureStoreIfEmpty();
       try {
         const [
           favoritesRaw,
@@ -726,6 +917,8 @@ export default function Index() {
           namePrefixesRaw,
           savedPrefsRaw,
           savedVipIds,
+          savedMood,
+          hintDismissed,
         ] = await Promise.all([
           AsyncStorage.getItem("favoriteContacts"),
           AsyncStorage.getItem("scheduledCalls"),
@@ -733,7 +926,11 @@ export default function Index() {
           AsyncStorage.getItem("avoidNamePrefixes"),
           AsyncStorage.getItem("weeklyPreferences"),
           getImportantContactIds(),
+          getUserMood(),
+          AsyncStorage.getItem("@callinster/swipe_hint_dismissed"),
         ]);
+        setCurrentMood(savedMood);
+        if (hintDismissed === "true") setShowSwipeHint(false);
         if (favoritesRaw) setFavoriteContacts(JSON.parse(favoritesRaw));
         if (callsRaw) {
           // Drop calls whose time has passed so "Upcoming Calls" doesn't fill with stale entries.
@@ -763,7 +960,7 @@ export default function Index() {
           const upcoming = calls.filter(c => new Date(c.time).getTime() > Date.now());
           setScheduledCalls(upcoming);
           if (upcoming.length !== calls.length) {
-            AsyncStorage.setItem("scheduledCalls", JSON.stringify(upcoming)).catch(() => {});
+            AsyncStorage.setItem("scheduledCalls", JSON.stringify(upcoming)).catch(() => { });
           }
         }
         if (prefixesRaw) setAvoidPrefixes(JSON.parse(prefixesRaw));
@@ -787,14 +984,26 @@ export default function Index() {
 
   useFocusEffect(
     useCallback(() => {
-      reconcileExpiredNotifications().catch(() => {});
+      reconcileExpiredNotifications().catch(() => { });
       // Favorites may have been edited on the Favorites tab.
       AsyncStorage.getItem("favoriteContacts")
         .then(raw => setFavoriteContacts(raw ? JSON.parse(raw) : []))
-        .catch(() => {});
+        .catch(() => { });
       getImportantContactIds()
         .then(ids => setImportantContactIdsState(ids))
-        .catch(() => {});
+        .catch(() => { });
+      getUserMood()
+        .then(m => setCurrentMood(m))
+        .catch(() => { });
+      AsyncStorage.getItem("weeklyPreferences")
+        .then(raw => {
+          if (raw) {
+            const p = JSON.parse(raw) as WeeklyPreferences;
+            setWeeklyPreferences(p);
+            setTempWeeklyPreferences(p);
+          }
+        })
+        .catch(() => { });
     }, [])
   );
 
@@ -805,17 +1014,35 @@ export default function Index() {
     const fetchId = ++fetchIdRef.current;
     const isStale = () => fetchId !== fetchIdRef.current;
     setLoading(true);
+    setContactsPermissionDenied(false);
     try {
-      const { status } = await Contacts.requestPermissionsAsync();
+      const { status, canAskAgain } = await Contacts.requestPermissionsAsync();
       if (status !== "granted") {
-        Alert.alert("Permission Denied", "Please grant contact access to view contacts.");
+        setContactsPermissionDenied(true);
+        setContactsCanAskAgain(canAskAgain);
+        showDialog({
+          title: "Contacts Access Needed",
+          message: "Callinster needs access to your contacts to show who to call next.",
+          tone: "warning",
+          icon: "people-outline",
+          actions: canAskAgain
+            ? [{ text: "Got it" }]
+            : [
+                { text: "Cancel", style: "cancel" },
+                { text: "Open Settings", onPress: () => { void Linking.openSettings(); } },
+              ],
+        });
         setLoading(false);
         return;
       }
       const { data } = await Contacts.getContactsAsync({ fields: [Contacts.Fields.PhoneNumbers] });
 
       if (data.length === 0) {
-        Alert.alert("No Contacts Found", "Please add contacts to your device.");
+        showDialog({
+          title: "No Contacts Found",
+          message: "Add a few contacts on your device to start your daily circle.",
+          tone: "info",
+        });
         setLoading(false);
         return;
       }
@@ -839,8 +1066,8 @@ export default function Index() {
         name: contact.name ?? "",
         phoneNumbers: contact.phoneNumbers
           ? [...new Set(contact.phoneNumbers.map(p => p.number ?? ""))]
-              .filter(Boolean)
-              .map(num => ({ number: num }))
+            .filter(Boolean)
+            .map(num => ({ number: num }))
           : [],
       }));
 
@@ -884,9 +1111,22 @@ export default function Index() {
     if (!isStale()) setLoading(false);
   }, [avoidPrefixes, avoidNamePrefixes]);
 
-  // Reschedule nudges as soon as notification settings change (e.g. nudges per day).
+  // Reschedule nudges as soon as notification settings change (e.g. nudges per day or onboarding completion).
   useEffect(() => onNotificationSettingsChanged(() => {
-    if (allContacts.length === 0) return;
+    void getUserMood().then(setCurrentMood).catch(() => { });
+    void AsyncStorage.getItem("weeklyPreferences")
+      .then((raw) => {
+        if (raw) {
+          const p = JSON.parse(raw) as WeeklyPreferences;
+          setWeeklyPreferences(p);
+          setTempWeeklyPreferences(p);
+        }
+      })
+      .catch(() => { });
+    if (allContacts.length === 0) {
+      void fetchContacts();
+      return;
+    }
     const syncParams = {
       allContacts,
       favorites: favoriteContacts,
@@ -896,27 +1136,66 @@ export default function Index() {
     syncSmartNotifications(syncParams)
       .catch((err) => console.warn("syncSmartNotifications failed:", err))
       .then(() => syncAISpecialReminders(syncParams));
-  }), [allContacts, favoriteContacts, importantContactIds]);
+  }), [allContacts, favoriteContacts, importantContactIds, fetchContacts]);
   // Load contacts whenever filters change (but only after saved filters are loaded)
   useEffect(() => {
     if (!prefsLoaded) return;
     fetchContacts();
   }, [fetchContacts, prefsLoaded]);
 
+  // Keep linked on-device phone vault in sync when key user data changes.
+  useEffect(() => {
+    if (!prefsLoaded) return;
+    void syncVaultToPhoneIfLinked();
+  }, [
+    prefsLoaded,
+    favoriteContacts,
+    importantContactIds,
+    avoidPrefixes,
+    avoidNamePrefixes,
+    scheduledCalls,
+    birthdayReminders,
+  ]);
+
   // ─── Delete handler ───────────────────────────────────────────────────────
 
-  const handleDelete = useCallback(async (id: string): Promise<void> => {
-    // Subscription-gated delete limit, plus any bonus deletes earned from rewarded ads today
-    const [deletesToday, bonusToday] = await Promise.all([
+  const refreshSkipStats = useCallback(async () => {
+    const [used, bonus] = await Promise.all([
       getCounter("deletes"),
       getCounter("deletes_bonus"),
     ]);
+    setSkipStats({ used, bonus });
+    return { used, bonus };
+  }, []);
+
+  const refreshHabitMeta = useCallback(async () => {
+    try {
+      const [allInteractions, savedVipPrefs] = await Promise.all([
+        getInteractions(),
+        getVipPreferences(),
+      ]);
+      setInteractions(allInteractions);
+      setVipPrefs(savedVipPrefs);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSkipStats();
+    void refreshHabitMeta();
+  }, [refreshSkipStats, refreshHabitMeta]);
+
+  const handleDelete = useCallback(async (id: string): Promise<void> => {
+    // Subscription-gated delete limit, plus any bonus deletes earned from rewarded ads today
+    const { used: deletesToday, bonus: bonusToday } = await refreshSkipStats();
     if (deletesToday >= deletesLimit + bonusToday) {
       // Offers "watch an ad for more deletes" (free users) or "See Plans"
       setShowSubModal(true);
       return;
     }
     await incrementCounter("deletes");
+    setSkipStats({ used: deletesToday + 1, bonus: bonusToday });
 
     // Natural break between batches of contacts: occasionally show an interstitial.
     deletesSinceInterstitial.current += 1;
@@ -940,26 +1219,37 @@ export default function Index() {
     }
     // Remove from allContacts pool so it won't reappear immediately
     setAllContacts(prev => prev.filter(c => c.id !== id));
-  }, [allContacts, favoriteContacts, importantContactIds, fiveContacts, deletesLimit, showInterstitialIfReady]);
+  }, [allContacts, favoriteContacts, importantContactIds, fiveContacts, deletesLimit, refreshSkipStats, showInterstitialIfReady]);
 
   const grantBonusDeletes = useCallback(async () => {
-    await incrementCounter("deletes_bonus", REWARDED_BONUS_DELETES);
+    const [deletesToday, bonusToday] = await Promise.all([
+      getCounter("deletes"),
+      getCounter("deletes_bonus"),
+    ]);
+    // Guarantee the user always gets a full +REWARDED_BONUS_DELETES usable skips from right now.
+    const floorBonus = Math.max(
+      bonusToday,
+      Number.isFinite(deletesLimit) ? Math.max(0, deletesToday - deletesLimit) : bonusToday
+    );
+    const nextBonus = floorBonus + REWARDED_BONUS_DELETES;
+    await AsyncStorage.setItem(`deletes_bonus_${localDayStamp()}`, String(nextBonus));
+    setSkipStats({ used: deletesToday, bonus: nextBonus });
     setShowSubModal(false);
-    Alert.alert("Reward unlocked", `You got ${REWARDED_BONUS_DELETES} extra deletes for today.`);
-  }, []);
+    const remaining = Number.isFinite(deletesLimit)
+      ? Math.max(REWARDED_BONUS_DELETES, deletesLimit + nextBonus - deletesToday)
+      : REWARDED_BONUS_DELETES;
+    showToast({
+      title: `+${REWARDED_BONUS_DELETES} bonus skips unlocked!`,
+      subtitle: `You now have ${remaining} skips left for today.`,
+      tone: "reward",
+      icon: "sparkles",
+    });
+  }, [deletesLimit, showToast]);
 
   // ─── Toggle important contact ─────────────────────────────────────────────
 
   const handleToggleImportant = useCallback(async (contact: MyContact) => {
     const alreadyVip = importantContactIds.includes(contact.id);
-    const vipLimit = tier === "basic" ? MAX_BASIC_VIP_CONTACTS : Infinity;
-    if (!alreadyVip && importantContactIds.length >= vipLimit) {
-      Alert.alert(
-        "VIP limit reached",
-        `Basic includes up to ${MAX_BASIC_VIP_CONTACTS} VIP contacts.`
-      );
-      return;
-    }
     const nextIds = alreadyVip
       ? importantContactIds.filter((id) => id !== contact.id)
       : [...importantContactIds, contact.id];
@@ -968,7 +1258,7 @@ export default function Index() {
       .filter((entry): entry is MyContact => Boolean(entry));
     await setVipContacts(nextContacts);
     setImportantContactIdsState(nextIds);
-  }, [allContacts, importantContactIds, tier]);
+  }, [allContacts, importantContactIds]);
 
   // ─── Toggle favorite ──────────────────────────────────────────────────────
 
@@ -984,26 +1274,46 @@ export default function Index() {
     }
   }, []);
 
-  const openContactScheduler = useCallback((contact: MyContact) => {
-    const number = contact.phoneNumbers?.[0]?.number;
-    if (!number) {
-      Alert.alert("No phone number", "This contact does not have a number to schedule.");
-      return;
+  const openScheduleModal = useCallback((initialContact?: string) => {
+    const defaultTime = getDefaultScheduleTime();
+    setDate(defaultTime);
+    setTime(defaultTime);
+    setShowDatePicker(false);
+    setShowTimePicker(false);
+    setSelectedApp((prev) => prev || "phone");
+    if (typeof initialContact === "string") {
+      setContactInput(initialContact);
+      setContactPickerMode("manual");
     }
-    setContactInput(number);
-    setContactPickerMode("manual");
     setCallModalVisible(true);
   }, []);
 
+  const openContactScheduler = useCallback((contact: MyContact) => {
+    const number = contact.phoneNumbers?.[0]?.number;
+    if (!number) {
+      showDialog({
+        title: "No phone number",
+        message: "This contact does not have a number to schedule.",
+        tone: "warning",
+      });
+      return;
+    }
+    openScheduleModal(number);
+  }, [openScheduleModal, showDialog]);
+
   const saveBirthday = async () => {
-    if (tier !== "elite") {
+    if (tier === "basic") {
       setBirthdayModalVisible(false);
       setShowSubscriptionModal(true);
       return;
     }
     const phone = selectedBirthdayContact?.phoneNumbers?.[0]?.number;
     if (!selectedBirthdayContact || !phone) {
-      Alert.alert("Choose a contact", "Select a contact with a saved phone number.");
+      showDialog({
+        title: "Choose a contact",
+        message: "Select a contact with a saved phone number.",
+        tone: "warning",
+      });
       return;
     }
     const reminder: BirthdayReminder = {
@@ -1027,46 +1337,73 @@ export default function Index() {
       setSelectedBirthdayContact(null);
       setBirthdaySearchQuery("");
       setBirthdayDate(new Date());
-      Alert.alert("Birthday saved", `A yearly reminder is set for ${reminder.name}.`);
+      showToast({
+        title: "Birthday saved",
+        subtitle: `Yearly reminder set for ${reminder.name}.`,
+        tone: "success",
+        icon: "gift",
+      });
     } catch (error) {
       console.error("Could not save birthday reminder:", error);
-      Alert.alert("Save failed", "The birthday reminder could not be saved.");
+      showDialog({
+        title: "Save failed",
+        message: "The birthday reminder could not be saved.",
+        tone: "error",
+      });
     }
   };
 
   const removeBirthday = (id: string) => {
-    Alert.alert("Remove birthday?", "Its yearly reminder will be cancelled.", [
-      { text: "Keep", style: "cancel" },
-      {
-        text: "Remove",
-        style: "destructive",
-        onPress: () => {
-          const updated = birthdayReminders.filter((entry) => entry.id !== id);
-          void AsyncStorage.setItem("@callinster/birthday_reminders", JSON.stringify(updated))
-            .then(() => setBirthdayReminders(updated))
-            .catch((error) => {
-              console.error("Could not remove birthday reminder:", error);
-              Alert.alert("Remove failed", "The birthday reminder could not be removed.");
+    showConfirm({
+      title: "Remove birthday?",
+      message: "Its yearly reminder will be cancelled.",
+      cancelText: "Keep",
+      confirmText: "Remove",
+      destructive: true,
+      onConfirm: () => {
+        const updated = birthdayReminders.filter((entry) => entry.id !== id);
+        void AsyncStorage.setItem("@callinster/birthday_reminders", JSON.stringify(updated))
+          .then(() => {
+            setBirthdayReminders(updated);
+            showToast({ title: "Birthday removed", tone: "info" });
+          })
+          .catch((error) => {
+            console.error("Could not remove birthday reminder:", error);
+            showDialog({
+              title: "Remove failed",
+              message: "The birthday reminder could not be removed.",
+              tone: "error",
             });
-        },
+          });
       },
-    ]);
+    });
   };
 
   // ─── Scheduler ───────────────────────────────────────────────────────────
 
   const scheduleCall = async () => {
     if (!contactInput || !selectedApp) {
-      Alert.alert("Error", "Please enter a contact and select a calling app");
+      showDialog({
+        title: "Missing details",
+        message: "Please enter a contact and select a calling app.",
+        tone: "warning",
+      });
       return;
     }
     const app = callingApps.find(a => a.id === selectedApp);
-    if (!app) { Alert.alert("Error", "Invalid calling app selected"); return; }
+    if (!app) {
+      showDialog({ title: "Invalid app", message: "Please select a valid calling app.", tone: "error" });
+      return;
+    }
     const permissionsGranted = await setupNotifications();
     if (!permissionsGranted) return;
     const callTime = getCombinedDateTime();
     if (callTime <= new Date(Date.now() + 60000)) {
-      Alert.alert("Error", "Please select a future time (at least 1 minute from now)");
+      showDialog({
+        title: "Choose a future time",
+        message: "Please pick a time at least 1 minute from now.",
+        tone: "warning",
+      });
       return;
     }
     setIsScheduling(true);
@@ -1081,13 +1418,20 @@ export default function Index() {
         )
       );
       const isVipCall = Boolean(vipContact);
+      const vipDefaultApp = vipContact ? vipPrefs[vipContact.id]?.defaultApp : undefined;
       const callTitle = `${isVipCall ? "⭐ VIP: " : ""}Time to call ${contactInput}`;
       const notificationId = await Notifications.scheduleNotificationAsync({
         content: {
           title: callTitle,
-          body: `Scheduled call via ${app.name}`,
+          body: isVipCall
+            ? "Tap to choose Call, WhatsApp, or more."
+            : `Scheduled call via ${app.name}`,
+          ...(isVipCall ? { categoryIdentifier: VIP_NOTIFICATION_CATEGORY } : {}),
+          priority: isVipCall
+            ? Notifications.AndroidNotificationPriority.MAX
+            : Notifications.AndroidNotificationPriority.HIGH,
           data: {
-            app: selectedApp,
+            app: isVipCall ? vipDefaultApp : selectedApp,
             contact: cleanedContact,
             type: "scheduled-call",
             contactId: isVipCall ? vipContact?.id : undefined,
@@ -1131,19 +1475,31 @@ export default function Index() {
       });
       setScheduledCalls(updatedCalls);
       setCallModalVisible(false);
-      Alert.alert("Success ✓", `Call scheduled for ${formatDisplayDateTime(callTime)}`);
+      setContactInput("");
+      setSelectedApp("phone");
+      const nextDefault = getDefaultScheduleTime();
+      setDate(nextDefault);
+      setTime(nextDefault);
+      setShowDatePicker(false);
+      setShowTimePicker(false);
+      showToast({
+        title: "Call scheduled",
+        subtitle: formatDisplayDateTime(callTime),
+        tone: "success",
+        icon: "alarm",
+      });
     } catch {
       if (scheduledNotificationId) {
         await Notifications.cancelScheduledNotificationAsync(scheduledNotificationId);
         await markNotificationStatus(scheduledNotificationId, "rejected");
       }
-      Alert.alert("Error", "Failed to schedule call. Please try again.");
+      showDialog({
+        title: "Couldn't schedule call",
+        message: "Please try again in a moment.",
+        tone: "error",
+      });
     } finally {
       setIsScheduling(false);
-      setContactInput("");
-      setSelectedApp(null);
-      setDate(new Date());
-      setTime(new Date());
     }
   };
 
@@ -1154,9 +1510,13 @@ export default function Index() {
       const updatedCalls = scheduledCalls.filter(c => c.id !== scheduledCall.id);
       setScheduledCalls(updatedCalls);
       await AsyncStorage.setItem("scheduledCalls", JSON.stringify(updatedCalls));
-      Alert.alert("Cancelled", "Scheduled call removed");
+      showToast({ title: "Scheduled call removed", tone: "info" });
     } catch {
-      Alert.alert("Error", "Failed to cancel scheduled call");
+      showDialog({
+        title: "Couldn't cancel",
+        message: "Failed to cancel the scheduled call.",
+        tone: "error",
+      });
     }
   };
 
@@ -1172,21 +1532,63 @@ export default function Index() {
       setCheckInVisible(false);
     } catch (error) {
       console.error("Failed saving AI personalization preference:", error);
-      Alert.alert("Couldn't save", "Please try again in a moment.");
+      showDialog({
+        title: "Couldn't save",
+        message: "Please try again in a moment.",
+        tone: "error",
+      });
     }
   };
 
-  const onChangeDate = (event: DateTimePickerEvent, selectedDate?: Date) => {
-    const currentDate = selectedDate || (mode === "date" ? date : time);
-    if (Platform.OS === "android") { setShowDatePicker(false); setShowTimePicker(false); }
-    if (event.type === "set") {
-      if (mode === "date") setDate(currentDate);
-      else setTime(currentDate);
+  const onChangeScheduleDate = (event: DateTimePickerEvent, selectedDate?: Date) => {
+    if (Platform.OS === "android") setShowDatePicker(false);
+    if (event.type === "set" && selectedDate) {
+      setDate(selectedDate);
     }
   };
 
-  const showDatepicker = () => { setMode("date"); setShowDatePicker(true); };
-  const showTimepicker = () => { setMode("time"); setShowTimePicker(true); };
+  const onChangeScheduleTime = (event: DateTimePickerEvent, selectedTime?: Date) => {
+    if (Platform.OS === "android") setShowTimePicker(false);
+    if (event.type === "set" && selectedTime) {
+      setTime(selectedTime);
+    }
+  };
+
+  const showDatepicker = () => {
+    if (Platform.OS === "android") {
+      DateTimePickerAndroid.open({
+        value: date,
+        mode: "date",
+        minimumDate: new Date(),
+        onChange: onChangeScheduleDate,
+      });
+      return;
+    }
+    setShowTimePicker(false);
+    setShowDatePicker((prev) => !prev);
+  };
+
+  const showTimepicker = () => {
+    if (Platform.OS === "android") {
+      DateTimePickerAndroid.open({
+        value: time,
+        mode: "time",
+        is24Hour: false,
+        onChange: onChangeScheduleTime,
+      });
+      return;
+    }
+    setShowDatePicker(false);
+    setShowTimePicker((prev) => !prev);
+  };
+
+  const applyQuickPreset = (preset: "1h" | "3h" | "tonight" | "tomorrow") => {
+    const target = getQuickPresetDate(preset);
+    setDate(target);
+    setTime(target);
+    setShowDatePicker(false);
+    setShowTimePicker(false);
+  };
 
   // ─── Contact search (for schedule modal) ─────────────────────────────────
 
@@ -1212,33 +1614,85 @@ export default function Index() {
       await AsyncStorage.setItem("weeklyPreferences", JSON.stringify(newPreferences));
       setWeeklyPreferences(newPreferences);
     } catch {
-      Alert.alert("Error", "Failed to save preferences");
+      showDialog({
+        title: "Couldn't save",
+        message: "Failed to save weekly preferences.",
+        tone: "error",
+      });
     }
   };
 
   // ─── Rendered list items ──────────────────────────────────────────────────
 
   const renderScheduledCall = ({ item }: { item: ScheduledCall }) => (
-    <View style={localStyles.scheduledCallRow}>
-      <View style={{ flex: 1 }}>
-        <Text style={[localStyles.scheduledCallName, { color: colors.text }]}>{item.contact}</Text>
-        <Text style={{ color: colors.textSecondary, fontSize: 13 }}>{formatAppName(item.app)}</Text>
-        <Text style={{ color: colors.subtext, fontSize: 12 }}>{formatDisplayDateTime(new Date(item.time))}</Text>
+    <View
+      style={[
+        localStyles.scheduledCallRow,
+        { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, marginBottom: 8 },
+      ]}
+    >
+      <View style={{ flex: 1, paddingRight: 8 }}>
+        <Text style={[localStyles.scheduledCallName, { color: colors.text }]} numberOfLines={1}>
+          {item.contact}
+        </Text>
+        <Text style={{ color: colors.textSecondary, fontSize: 12.5, marginTop: 1 }}>
+          {formatAppName(item.app)} · {formatDisplayDateTime(new Date(item.time))}
+        </Text>
       </View>
-      <TouchableOpacity onPress={() => cancelScheduledCall(item)} style={localStyles.cancelCallBtn}>
-        <Ionicons name="close-circle" size={24} color="#F44336" />
+      <TouchableOpacity
+        onPress={() =>
+          showConfirm({
+            title: "Cancel Scheduled Call",
+            message: `Remove the reminder for ${item.contact}?`,
+            cancelText: "Keep",
+            confirmText: "Cancel Call",
+            destructive: true,
+            onConfirm: () => {
+              void cancelScheduledCall(item);
+            },
+          })
+        }
+        style={localStyles.cancelCallBtn}
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        accessibilityLabel={`Cancel scheduled call with ${item.contact}`}
+      >
+        <Ionicons name="close-circle-outline" size={22} color={colors.error} />
       </TouchableOpacity>
     </View>
   );
 
-  // ─── Determine display contacts ───────────────────────────────────────────
+  // ─── Android hardware/gesture Back closes the sidebar drawer ─────────────
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setDrawerOpen(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [drawerOpen]);
+
+  // ─── Determine display contacts & UI context ──────────────────────────────
 
   const displayContacts = searchQuery.trim()
     ? allContacts.filter(c =>
-        c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        c.phoneNumbers?.some(p => p.number.includes(searchQuery))
-      )
+      c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      c.phoneNumbers?.some(p => p.number.includes(searchQuery))
+    )
     : fiveContacts;
+
+  const greetingHour = new Date().getHours();
+  const greetingPrefix =
+    greetingHour < 12 ? "Good morning" : greetingHour < 17 ? "Good afternoon" : "Good evening";
+  const firstName = user?.firstName || user?.fullName?.split(" ")[0] || "";
+  const activeMoodMeta = MOOD_OPTIONS.find((m) => m.id === currentMood) || MOOD_OPTIONS[0];
+  const nextScheduledCall = [...scheduledCalls].sort(
+    (a, b) => new Date(a.time).getTime() - new Date(b.time).getTime()
+  )[0];
+
+  const dismissSwipeHint = () => {
+    setShowSwipeHint(false);
+    void AsyncStorage.setItem("@callinster/swipe_hint_dismissed", "true").catch(() => { });
+  };
 
   // ─── JSX ──────────────────────────────────────────────────────────────────
 
@@ -1247,126 +1701,188 @@ export default function Index() {
       open={drawerOpen}
       onOpen={() => setDrawerOpen(true)}
       onClose={() => setDrawerOpen(false)}
+      drawerType="front"
+      drawerStyle={{ width: "80%", maxWidth: 320, backgroundColor: colors.surface }}
+      overlayStyle={{ backgroundColor: "rgba(3,7,20,0.58)" }}
+      swipeMinDistance={28}
+      swipeEdgeWidth={28}
+      swipeEnabled
       renderDrawerContent={() => (
         <View style={[localStyles.drawer, { backgroundColor: colors.surface }]}>
           {/* Drawer Header */}
           <ImageBackground
             source={require("../../assets/images/banners/banner-hero.png")}
-            style={localStyles.drawerHeader}
+            style={[localStyles.drawerHeader, { paddingTop: Math.max(insets.top, 20) + 12 }]}
             imageStyle={{ opacity: 0.85 }}
           >
+            <View style={localStyles.drawerHeaderScrim} />
             <Image
               source={require("../../assets/images/dashboardLogo.png")}
               style={localStyles.drawerLogo}
               resizeMode="contain"
             />
-            <ThemeSwitch />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <ThemeSwitch />
+              <TouchableOpacity
+                onPress={() => setDrawerOpen(false)}
+                style={localStyles.drawerCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close menu"
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="close" size={20} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
           </ImageBackground>
 
-          <Text style={[localStyles.drawerSectionLabel, { color: colors.subtext }]}>TOOLS</Text>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
+            <Text style={[localStyles.drawerSectionLabel, { color: colors.subtext }]}>TOOLS</Text>
 
-          <TouchableOpacity
-            style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
-            onPress={() => { setDrawerOpen(false); setCallModalVisible(true); }}
-          >
-            <View style={[localStyles.drawerItemIcon, { backgroundColor: "#e8eaff" }]}>
-              <Ionicons name="alarm-outline" size={20} color={colors.primary} />
-            </View>
-            <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Schedule a Call</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.subtext} />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
+              onPress={() => { setDrawerOpen(false); openScheduleModal(); }}
+            >
+              <View style={[localStyles.drawerItemIcon, { backgroundColor: "#e8eaff" }]}>
+                <Ionicons name="alarm-outline" size={20} color={colors.primary} />
+              </View>
+              <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Schedule a Call</Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.subtext} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
-            onPress={() => { setDrawerOpen(false); setModalVisible(true); }}
-          >
-            <View style={[localStyles.drawerItemIcon, { backgroundColor: "#ffe8ed" }]}>
-              <Ionicons name="filter-outline" size={20} color={COLORS.heart} />
-            </View>
-            <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Avoid Prefixes</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.subtext} />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
+              onPress={() => { setDrawerOpen(false); setModalVisible(true); }}
+            >
+              <View style={[localStyles.drawerItemIcon, { backgroundColor: "#ffe8ed" }]}>
+                <Ionicons name="filter-outline" size={20} color={COLORS.heart} />
+              </View>
+              <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Avoid Prefixes</Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.subtext} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
-            onPress={() => { setTempWeeklyPreferences(weeklyPreferences); setDrawerOpen(false); setShowPreferencesModal(true); }}
-          >
-            <View style={[localStyles.drawerItemIcon, { backgroundColor: "#e8f5e9" }]}>
-              <Ionicons name="calendar-outline" size={20} color="#2e7d32" />
-            </View>
-            <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Weekly Preferences</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.subtext} />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
+              onPress={() => { setTempWeeklyPreferences(weeklyPreferences); setDrawerOpen(false); setShowPreferencesModal(true); }}
+            >
+              <View style={[localStyles.drawerItemIcon, { backgroundColor: "#e8f5e9" }]}>
+                <Ionicons name="calendar-outline" size={20} color="#2e7d32" />
+              </View>
+              <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Weekly Preferences</Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.subtext} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
-            onPress={() => {
-              setDrawerOpen(false);
-              if (tier !== "elite") setShowSubscriptionModal(true);
-              else setBirthdayModalVisible(true);
-            }}
-          >
-            <View style={[localStyles.drawerItemIcon, { backgroundColor: "#fff7e6" }]}>
-              <Ionicons name="gift-outline" size={20} color="#b45309" />
-            </View>
-            <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Birthdays (Elite)</Text>
-            <Ionicons name={tier === "elite" ? "chevron-forward" : "lock-closed"} size={16} color={colors.subtext} />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
+              onPress={() => {
+                setDrawerOpen(false);
+                if (tier === "basic") setShowSubscriptionModal(true);
+                else setBirthdayModalVisible(true);
+              }}
+            >
+              <View style={[localStyles.drawerItemIcon, { backgroundColor: "#fff7e6" }]}>
+                <Ionicons name="gift-outline" size={20} color="#b45309" />
+              </View>
+              <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Birthdays (Pro)</Text>
+              <Ionicons name={tier !== "basic" ? "chevron-forward" : "lock-closed"} size={16} color={colors.subtext} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
-            onPress={() => { setDrawerOpen(false); setNotifHistoryVisible(true); }}
-          >
-            <View style={[localStyles.drawerItemIcon, { backgroundColor: "#fff0e8" }]}>
-              <Ionicons name="notifications-outline" size={20} color="#b45309" />
-            </View>
-            <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Notification History</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.subtext} />
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[localStyles.drawerItem, { backgroundColor: colors.card }]}
+              onPress={() => { setDrawerOpen(false); setNotifHistoryVisible(true); }}
+            >
+              <View style={[localStyles.drawerItemIcon, { backgroundColor: "#fff0e8" }]}>
+                <Ionicons name="notifications-outline" size={20} color="#b45309" />
+              </View>
+              <Text style={[localStyles.drawerItemText, { color: colors.text }]}>Notification History</Text>
+              <Ionicons name="chevron-forward" size={16} color={colors.subtext} />
+            </TouchableOpacity>
 
-          {scheduledCalls.length > 0 && (
-            <View style={{ marginTop: 24 }}>
-              <Text style={[localStyles.drawerSectionLabel, { color: colors.subtext }]}>UPCOMING CALLS</Text>
-              <FlatList
-                data={scheduledCalls}
-                keyExtractor={item => item.id}
-                renderItem={renderScheduledCall}
-                style={{ maxHeight: 260 }}
-              />
-            </View>
-          )}
+            {scheduledCalls.length > 0 && (
+              <View style={{ marginTop: 18 }}>
+                <Text style={[localStyles.drawerSectionLabel, { color: colors.subtext }]}>UPCOMING CALLS</Text>
+                {scheduledCalls.map((item) => (
+                  <View key={item.id} style={{ paddingHorizontal: 12 }}>
+                    {renderScheduledCall({ item })}
+                  </View>
+                ))}
+              </View>
+            )}
+          </ScrollView>
         </View>
       )}
     >
-      <View style={[styles.container, { backgroundColor: colors.background, flex: 1 }]}>
-        {/* Header */}
+      <View style={{ backgroundColor: colors.background, flex: 1 }}>
+        {/* Bulletproof tap-outside catcher while drawer is open (RN 0.81 New Arch safety) */}
+        {drawerOpen && (
+          <Pressable
+            onPress={() => setDrawerOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close menu"
+            style={localStyles.drawerTapCatcher}
+          />
+        )}
+        {/* Refined Header */}
         <View
           style={[
-            localStyles.header,
+            localStyles.headerWrap,
             {
               backgroundColor: colors.background,
-              borderBottomColor: colors.border,
+              borderBottomColor: colors.divider,
               paddingTop: insets.top + 8,
             },
           ]}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}>
-            <TouchableOpacity onPress={() => setDrawerOpen(true)} style={localStyles.menuBtn}>
-              <Ionicons name="menu" size={26} color={colors.primary} />
+          <View style={localStyles.headerTopRow}>
+            <TouchableOpacity
+              onPress={() => setDrawerOpen(true)}
+              style={[
+                localStyles.headerIconBtn,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+              accessibilityLabel="Open menu"
+            >
+              <Ionicons name="menu" size={21} color={colors.text} />
             </TouchableOpacity>
-            <Image
-              source={require("../../assets/images/icon.png")}
-              style={{ width: 24, height: 24, resizeMode: "contain", marginRight: 8 }}
-            />
+
+            <View style={localStyles.brandCluster}>
+              <Text style={[localStyles.greetingTitle, { color: colors.text }]} numberOfLines={1}>
+                {firstName ? `${greetingPrefix}, ${firstName}` : greetingPrefix}
+              </Text>
+              <Text style={[localStyles.greetingSub, { color: colors.subtext }]} numberOfLines={1}>
+                {allContacts.length > 0
+                  ? `${allContacts.length} contacts · ${importantContactIds.length} VIP${importantContactIds.length === 1 ? "" : "s"}`
+                  : "Your daily connection circle"}
+              </Text>
+            </View>
+
+            <View style={localStyles.headerActions}>
+              <TouchableOpacity
+                style={[
+                  localStyles.headerIconBtn,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+                onPress={() => {
+                  void fetchContacts();
+                  // Avoid showing an interstitial on the user's very first refresh.
+                  refreshCountRef.current += 1;
+                  if (refreshCountRef.current >= 2) {
+                    showInterstitialIfReady();
+                  }
+                }}
+                accessibilityLabel="Refresh contacts"
+              >
+                <Ionicons name="refresh-outline" size={19} color={colors.primary} />
+              </TouchableOpacity>
+            </View>
           </View>
 
           {canUseSearch && (
-            <View style={[localStyles.searchBar, { backgroundColor: colors.input, borderColor: colors.border }]}>
-              <Ionicons name="search-outline" size={16} color={colors.placeholder} style={{ marginRight: 6 }} />
+            <View style={[localStyles.searchBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Ionicons name="search-outline" size={17} color={colors.placeholder} style={{ marginRight: 8 }} />
               <TextInput
-                placeholder="Search contacts..."
+                placeholder="Search contacts or phone numbers..."
                 placeholderTextColor={colors.placeholder}
-                style={{ flex: 1, color: colors.text2, fontSize: 14 }}
+                style={{ flex: 1, color: colors.text, fontSize: 14, paddingVertical: 2 }}
                 onChangeText={text => {
                   setSearchQuery(text);
                   setSearching(true);
@@ -1375,35 +1891,80 @@ export default function Index() {
                 }}
                 value={searchQuery}
               />
+              {searchQuery.length > 0 ? (
+                <TouchableOpacity
+                  onPress={() => { setSearchQuery(""); setSearching(false); }}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Ionicons name="close-circle" size={18} color={colors.subtext} />
+                </TouchableOpacity>
+              ) : null}
             </View>
           )}
-
-          <TouchableOpacity style={localStyles.scheduleBell} onPress={() => setNotifHistoryVisible(true)}>
-            <Ionicons name="notifications-outline" size={22} color={colors.primary} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={localStyles.scheduleBell}
-            onPress={() => {
-              void fetchContacts();
-              // A fresh batch of contacts is a natural transition point (frequency-capped).
-              showInterstitialIfReady();
-            }}
-          >
-            <Ionicons name="refresh-outline" size={22} color={colors.primary} />
-          </TouchableOpacity>
-          <TouchableOpacity style={localStyles.scheduleBell} onPress={() => setCallModalVisible(true)}>
-            <Ionicons name="alarm-outline" size={22} color={colors.primary} />
-          </TouchableOpacity>
         </View>
 
         <GestureScrollView
-          style={{ flex: 1, marginBottom: Platform.OS === "android" ? 62 : 80 }}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: 24 }}
           showsVerticalScrollIndicator={false}
         >
           {!loading && (
             <>
               <AppOpenAdOnLaunch />
               <Carousel data={homeCarouselData} />
+              {/* Quick Actions Bar */}
+              <View style={localStyles.quickActionsRow}>
+                {[
+                  {
+                    label: "Schedule",
+                    icon: "alarm-outline" as const,
+                    color: colors.primary,
+                    bg: colors.tintPrimary,
+                    onPress: () => openScheduleModal(),
+                  },
+                  {
+                    label: "Activity",
+                    icon: "pulse-outline" as const,
+                    color: "#D97706",
+                    bg: colors.tintGold,
+                    onPress: () => setNotifHistoryVisible(true),
+                  },
+                  {
+                    label: "Week",
+                    icon: "calendar-outline" as const,
+                    color: "#10B981",
+                    bg: "rgba(16,185,129,0.14)",
+                    onPress: () => {
+                      setTempWeeklyPreferences(weeklyPreferences);
+                      setShowPreferencesModal(true);
+                    },
+                  },
+                  {
+                    label: "Filters",
+                    icon: "filter-outline" as const,
+                    color: COLORS.heart,
+                    bg: "rgba(255,94,126,0.14)",
+                    onPress: () => setModalVisible(true),
+                  },
+                ].map((act) => (
+                  <TouchableOpacity
+                    key={act.label}
+                    activeOpacity={0.82}
+                    onPress={act.onPress}
+                    style={[
+                      localStyles.quickActionTile,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                  >
+                    <View style={[localStyles.quickActionIcon, { backgroundColor: act.bg }]}>
+                      <Ionicons name={act.icon} size={17} color={act.color} />
+                    </View>
+                    <Text style={[localStyles.quickActionLabel, { color: colors.text }]}>
+                      {act.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </>
           )}
           <CallinsterCarousel
@@ -1412,8 +1973,16 @@ export default function Index() {
           />
 
           {/* ── Avoid Prefixes Modal ── */}
-          <Modal visible={modalVisible} transparent animationType="slide">
-            <View style={[localStyles.modalOverlay, { backgroundColor: colors.overlay }]}>
+          <Modal
+            visible={modalVisible}
+            transparent
+            animationType="slide"
+            onRequestClose={() => setModalVisible(false)}
+          >
+            <KeyboardAvoidingView
+              behavior={Platform.OS === "ios" ? "padding" : "height"}
+              style={[localStyles.modalOverlay, { backgroundColor: colors.overlay }]}
+            >
               <View style={[localStyles.modalCard, { backgroundColor: colors.surface }]}>
                 <View style={localStyles.modalHeader}>
                   <Text style={[localStyles.modalTitle, { color: colors.text }]}>Avoid Prefixes</Text>
@@ -1422,6 +1991,10 @@ export default function Index() {
                   </TouchableOpacity>
                 </View>
 
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                >
                 <Text style={[localStyles.sectionLabel, { color: colors.textSecondary }]}>
                   Number prefixes (e.g. 080, +234)
                 </Text>
@@ -1505,15 +2078,19 @@ export default function Index() {
                     </View>
                   ))}
                 </View>
+                </ScrollView>
 
                 <TouchableOpacity
                   style={[localStyles.doneBtn, { backgroundColor: colors.primary }]}
-                  onPress={() => setModalVisible(false)}
+                  onPress={() => {
+                    setModalVisible(false);
+                    void fetchContacts();
+                  }}
                 >
-                  <Text style={{ color: "#fff", fontWeight: "700", fontSize: 15 }}>Done</Text>
+                  <Text style={{ color: "#fff", fontWeight: "700", fontSize: 15 }}>Apply & Done</Text>
                 </TouchableOpacity>
               </View>
-            </View>
+            </KeyboardAvoidingView>
           </Modal>
 
           {/* ── Delete Limit → Subscription Modal ── */}
@@ -1528,7 +2105,10 @@ export default function Index() {
             animationType="slide"
             onRequestClose={() => setBirthdayModalVisible(false)}
           >
-            <View style={[localStyles.modalOverlay, { backgroundColor: colors.overlay }]}>
+            <KeyboardAvoidingView
+              behavior={Platform.OS === "ios" ? "padding" : "height"}
+              style={[localStyles.modalOverlay, { backgroundColor: colors.overlay }]}
+            >
               <View style={[localStyles.modalCard, { backgroundColor: colors.surface, maxHeight: "85%" }]}>
                 <View style={localStyles.modalHeader}>
                   <Text style={[localStyles.modalTitle, { color: colors.text }]}>Birthday reminders</Text>
@@ -1580,7 +2160,20 @@ export default function Index() {
                   </Text>
                 ) : null}
                 <TouchableOpacity
-                  onPress={() => setShowBirthdayPicker((visible) => !visible)}
+                  onPress={() => {
+                    if (Platform.OS === "android") {
+                      DateTimePickerAndroid.open({
+                        value: birthdayDate,
+                        mode: "date",
+                        maximumDate: new Date(),
+                        onChange: (event, value) => {
+                          if (event.type === "set" && value) setBirthdayDate(value);
+                        },
+                      });
+                      return;
+                    }
+                    setShowBirthdayPicker((visible) => !visible);
+                  }}
                   style={[localStyles.timeBtn, { borderColor: colors.border, backgroundColor: colors.card, marginVertical: 10 }]}
                 >
                   <Ionicons name="calendar-outline" size={18} color={colors.primary} style={{ marginRight: 8 }} />
@@ -1588,17 +2181,24 @@ export default function Index() {
                     {birthdayDate.toLocaleDateString(undefined, { month: "long", day: "numeric" })}
                   </Text>
                 </TouchableOpacity>
-                {showBirthdayPicker ? (
-                  <DateTimePicker
-                    value={birthdayDate}
-                    mode="date"
-                    display="default"
-                    maximumDate={new Date()}
-                    onChange={(event, value) => {
-                      if (event.type === "set" && value) setBirthdayDate(value);
-                      if (Platform.OS === "android") setShowBirthdayPicker(false);
-                    }}
-                  />
+                {Platform.OS === "ios" && showBirthdayPicker ? (
+                  <View style={[localStyles.iosPickerWrap, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                    <DateTimePicker
+                      value={birthdayDate}
+                      mode="date"
+                      display="spinner"
+                      maximumDate={new Date()}
+                      onChange={(event, value) => {
+                        if (event.type === "set" && value) setBirthdayDate(value);
+                      }}
+                    />
+                    <TouchableOpacity
+                      onPress={() => setShowBirthdayPicker(false)}
+                      style={localStyles.iosPickerDone}
+                    >
+                      <Text style={{ color: colors.primary, fontWeight: "700", fontSize: 14 }}>Done</Text>
+                    </TouchableOpacity>
+                  </View>
                 ) : null}
                 {birthdayReminders.map((birthday) => (
                   <View key={birthday.id} style={{ flexDirection: "row", alignItems: "center", paddingVertical: 8 }}>
@@ -1617,7 +2217,7 @@ export default function Index() {
                   <Text style={{ color: "#fff", fontWeight: "700", fontSize: 15 }}>Save birthday</Text>
                 </TouchableOpacity>
               </View>
-            </View>
+            </KeyboardAvoidingView>
           </Modal>
 
           {/* ── Daily delete limit: rewarded ad or upgrade ── */}
@@ -1629,22 +2229,51 @@ export default function Index() {
           >
             <View style={[localStyles.modalOverlay, { backgroundColor: colors.overlay }]}>
               <View style={[localStyles.upgradeCard, { backgroundColor: colors.surface }]}>
-                <Text style={[localStyles.upgradeTitle, { color: colors.primary }]}>Daily Limit Reached</Text>
-                <Text style={{ color: colors.textSecondary, marginBottom: 20, textAlign: "center" }}>
-                  You&apos;ve reached your daily delete limit. Watch a short ad for more, or upgrade.
+                <View style={{ alignItems: "center", marginBottom: 10 }}>
+                  <View
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: 24,
+                      backgroundColor: `${colors.primary}18`,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      marginBottom: 8,
+                    }}
+                  >
+                    <Ionicons name="sparkles" size={24} color={colors.primary} />
+                  </View>
+                  <Text style={[localStyles.upgradeTitle, { color: colors.primary, marginBottom: 4 }]}>
+                    Daily Limit Reached
+                  </Text>
+                </View>
+                <Text style={{ color: colors.textSecondary, marginBottom: 18, textAlign: "center", lineHeight: 20 }}>
+                  You&apos;ve used {skipStats.used}/{Number.isFinite(deletesLimit) ? deletesLimit + skipStats.bonus : "∞"} skips today (never deletes contacts from your phone). Watch a short ad for +{REWARDED_BONUS_DELETES} more skips, or go Pro for unlimited skips and zero ads.
                 </Text>
                 <RewardedAdButton
-                  label={`Watch an ad for +${REWARDED_BONUS_DELETES} deletes`}
+                  variant="button"
+                  label={`Watch Short Ad (+${REWARDED_BONUS_DELETES} Skips)`}
                   onReward={() => { void grantBonusDeletes(); }}
+                  onDismissed={() =>
+                    showToast({
+                      title: "Ad closed early",
+                      subtitle: `Watch the full ad to unlock +${REWARDED_BONUS_DELETES} skips.`,
+                      tone: "warning",
+                    })
+                  }
                   onUnavailable={() =>
-                    Alert.alert("No ad available", "Please try again in a moment.")
+                    showDialog({
+                      title: "No ad ready yet",
+                      message: "Please try again in a moment, or upgrade to Callinster Pro for unlimited skips.",
+                      tone: "reward",
+                    })
                   }
                 />
                 <TouchableOpacity
-                  style={[localStyles.upgradePrimaryBtn, { backgroundColor: colors.primary }]}
+                  style={[localStyles.upgradePrimaryBtn, { backgroundColor: colors.primary, marginTop: 10 }]}
                   onPress={() => { setShowSubModal(false); setShowSubscriptionModal(true); }}
                 >
-                  <Text style={{ color: "#fff", fontWeight: "700", fontSize: 15 }}>See Plans</Text>
+                  <Text style={{ color: "#fff", fontWeight: "700", fontSize: 15 }}>Go Pro · Unlimited & Ad-Free</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={localStyles.upgradeSecondaryBtn}
@@ -1656,21 +2285,160 @@ export default function Index() {
             </View>
           </Modal>
 
+          {/* ── Sleek VIP & Notification Reach-Out Sheet ── */}
+          <VipReachOutSheet
+            target={connectFromNotification}
+            onClose={() => setConnectFromNotification(null)}
+            onScheduleCall={openContactScheduler}
+            onPreferenceSaved={() => {
+              void refreshHabitMeta();
+            }}
+            onInteractionLogged={() => {
+              setTimeout(() => void refreshHabitMeta(), 180);
+            }}
+          />
+
           {/* ── Contact List ── */}
           {loading && !searchQuery.trim() ? (
-            <Loader size="large" style={{ flex: 1, backgroundColor: colors.background }} />
+            <Loader
+              size="large"
+              message="Curating today’s contacts…"
+              style={{ flex: 1, backgroundColor: colors.background, paddingVertical: 60 }}
+            />
           ) : searching ? (
-            <Loader size="large" style={{ flex: 1, backgroundColor: colors.background }} />
+            <Loader
+              size="large"
+              message="Searching your contacts…"
+              style={{ flex: 1, backgroundColor: colors.background, paddingVertical: 40 }}
+            />
           ) : (
-            <View style={{ paddingHorizontal: 4 }}>
-              <RewardedAdButton
-                label={`Watch an ad for +${REWARDED_BONUS_DELETES} deletes today`}
-                onReward={() => { void grantBonusDeletes(); }}
-                onUnavailable={() =>
-                  Alert.alert("No ad available", "Please try again in a moment.")
-                }
-              />
-              {displayContacts.length === 0 && searchQuery.trim() ? (
+            <View style={{ paddingHorizontal: 16 }}>
+              {nextScheduledCall && !searchQuery.trim() ? (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => setDrawerOpen(true)}
+                  style={[
+                    localStyles.nextCallBanner,
+                    { backgroundColor: colors.tintPrimary, borderColor: `${colors.primary}40` },
+                  ]}
+                >
+                  <View style={[localStyles.nextCallIcon, { backgroundColor: colors.primary }]}>
+                    <Ionicons name="alarm" size={16} color="#FFFFFF" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[localStyles.nextCallTitle, { color: colors.text }]} numberOfLines={1}>
+                      Next: {nextScheduledCall.contact} ({formatAppName(nextScheduledCall.app)})
+                    </Text>
+                    <Text style={{ color: colors.subtext, fontSize: 11.5, marginTop: 1 }}>
+                      {formatDisplayDateTime(new Date(nextScheduledCall.time))}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+                </TouchableOpacity>
+              ) : null}
+
+              {!searchQuery.trim() && importantContactIds.length > 0 ? (
+                <VipQuickBar
+                  vips={importantContactIds
+                    .map((id) => allContacts.find((c) => c.id === id))
+                    .filter((c): c is MyContact => Boolean(c))}
+                  interactions={interactions}
+                  vipPrefs={vipPrefs}
+                  onPressVip={(vip) =>
+                    setConnectFromNotification({
+                      contactId: vip.id,
+                      name: vip.name,
+                      phone: vip.phoneNumbers?.[0]?.number,
+                      isVip: true,
+                      contact: vip,
+                    })
+                  }
+                  onManage={() => router.push("/(tabs)/notifications")}
+                />
+              ) : null}
+
+              <View style={localStyles.sectionHeaderRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[localStyles.sectionHeaderTitle, { color: colors.text }]}>
+                    {searchQuery.trim()
+                      ? `Search Results (${displayContacts.length})`
+                      : "Today's Circle"}
+                  </Text>
+                  {!searchQuery.trim() && (
+                    <Text style={[localStyles.sectionHeaderSub, { color: colors.subtext }]}>
+                      Curated non-repeating rotation
+                    </Text>
+                  )}
+                </View>
+
+                <TouchableOpacity
+                  onPress={() => router.push("/(tabs)/profile")}
+                  style={[
+                    localStyles.moodPill,
+                    {
+                      backgroundColor: `${activeMoodMeta.color}1C`,
+                      borderColor: `${activeMoodMeta.color}44`,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={activeMoodMeta.icon as keyof typeof Ionicons.glyphMap}
+                    size={13}
+                    color={activeMoodMeta.color}
+                  />
+                  <Text style={{ color: activeMoodMeta.color, fontSize: 11.5, fontWeight: "700" }}>
+                    {activeMoodMeta.shortLabel}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {showSwipeHint && !searchQuery.trim() && displayContacts.length > 0 ? (
+                <View
+                  style={[
+                    localStyles.swipeTipBanner,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                  ]}
+                >
+                  <Ionicons name="swap-horizontal" size={14} color={colors.primary} />
+                  <Text style={[localStyles.swipeTipText, { color: colors.textSecondary }]}>
+                    Swipe left to Favorite · Swipe right to skip · Tap to reach out
+                  </Text>
+                  <TouchableOpacity
+                    onPress={dismissSwipeHint}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Ionicons name="close" size={15} color={colors.subtext} />
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+              {contactsPermissionDenied && displayContacts.length === 0 ? (
+                <View style={{ alignItems: "center", justifyContent: "center", paddingVertical: 40, paddingHorizontal: 20 }}>
+                  <Ionicons name="people-outline" size={48} color={colors.primary} style={{ marginBottom: 12 }} />
+                  <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700", textAlign: "center" }}>
+                    Contacts access is turned off
+                  </Text>
+                  <Text style={{ color: colors.subtext, fontSize: 13, marginTop: 6, textAlign: "center", lineHeight: 19 }}>
+                    We read your contacts only on your phone to suggest who to call and set reminders. We never upload or share your address book.
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      if (contactsCanAskAgain) void fetchContacts();
+                      else void Linking.openSettings();
+                    }}
+                    style={{
+                      marginTop: 16,
+                      backgroundColor: colors.primary,
+                      paddingHorizontal: 20,
+                      paddingVertical: 11,
+                      borderRadius: 12,
+                    }}
+                  >
+                    <Text style={{ color: "#fff", fontWeight: "700", fontSize: 14 }}>
+                      {contactsCanAskAgain ? "Grant Contact Access" : "Open Settings"}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : displayContacts.length === 0 && searchQuery.trim() ? (
                 <View style={{ alignItems: "center", justifyContent: "center", paddingVertical: 40, opacity: 0.6 }}>
                   <Ionicons name="search-outline" size={48} color={colors.subtext} style={{ marginBottom: 12 }} />
                   <Text style={{ color: colors.textSecondary, fontSize: 16, fontWeight: "500", textAlign: "center" }}>
@@ -1679,6 +2447,26 @@ export default function Index() {
                   <Text style={{ color: colors.subtext, fontSize: 13, marginTop: 4, textAlign: "center" }}>
                     Try searching with a different name.
                   </Text>
+                </View>
+              ) : displayContacts.length === 0 ? (
+                <View style={{ alignItems: "center", justifyContent: "center", paddingVertical: 40, paddingHorizontal: 20 }}>
+                  <Ionicons name="person-add-outline" size={44} color={colors.subtext} style={{ marginBottom: 12 }} />
+                  <Text style={{ color: colors.textSecondary, fontSize: 15, fontWeight: "600", textAlign: "center" }}>
+                    No contacts to show yet
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => void fetchContacts()}
+                    style={{
+                      marginTop: 14,
+                      borderWidth: 1,
+                      borderColor: colors.primary,
+                      paddingHorizontal: 18,
+                      paddingVertical: 9,
+                      borderRadius: 10,
+                    }}
+                  >
+                    <Text style={{ color: colors.primary, fontWeight: "700", fontSize: 13 }}>Refresh Contacts</Text>
+                  </TouchableOpacity>
                 </View>
               ) : (
                 displayContacts.map(contact => (
@@ -1697,7 +2485,6 @@ export default function Index() {
               )}
             </View>
           )}
-          {!loading && <AdMobBanner />}
         </GestureScrollView>
 
         {/* ── Schedule Call Bottom Sheet ── */}
@@ -1707,8 +2494,19 @@ export default function Index() {
           visible={callModalVisible}
           onRequestClose={() => setCallModalVisible(false)}
         >
-          <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.5)" }}>
-            <View style={[localStyles.callModal, { backgroundColor: colors.surface }]}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.5)" }}
+          >
+            <View
+              style={[
+                localStyles.callModal,
+                {
+                  backgroundColor: colors.surface,
+                  paddingBottom: Math.max(insets.bottom, 16) + 8,
+                },
+              ]}
+            >
               <View style={localStyles.sheetHandle} />
               <View style={localStyles.modalHeader}>
                 <Text style={[localStyles.modalTitle, { color: colors.text }]}>Schedule a Call</Text>
@@ -1717,6 +2515,10 @@ export default function Index() {
                 </TouchableOpacity>
               </View>
 
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
               <Text style={[localStyles.sectionLabel, { color: colors.textSecondary, marginTop: 8 }]}>Choose App</Text>
               <FlatList
                 data={callingApps}
@@ -1835,46 +2637,141 @@ export default function Index() {
               <Text style={[localStyles.sectionLabel, { color: colors.textSecondary, marginTop: 12 }]}>
                 Schedule Time
               </Text>
-              {showDatePicker && (
-                <DateTimePicker
-                  testID="datePicker"
-                  value={date}
-                  mode="date"
-                  is24Hour
-                  display="default"
-                  onChange={onChangeDate}
-                  minimumDate={new Date()}
-                />
-              )}
-              {showTimePicker && (
-                <DateTimePicker
-                  testID="timePicker"
-                  value={time}
-                  mode="time"
-                  is24Hour={false}
-                  display="default"
-                  onChange={onChangeDate}
-                />
-              )}
-              <View style={{ flexDirection: "row", marginBottom: 16 }}>
+              <View style={localStyles.presetRow}>
+                {(
+                  [
+                    { key: "1h", label: "In 1 hr" },
+                    { key: "3h", label: "In 3 hrs" },
+                    { key: "tonight", label: "Tonight 7 PM" },
+                    { key: "tomorrow", label: "Tomorrow 10 AM" },
+                  ] as const
+                ).map((preset) => (
+                  <TouchableOpacity
+                    key={preset.key}
+                    style={[
+                      localStyles.presetChip,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                    ]}
+                    onPress={() => applyQuickPreset(preset.key)}
+                    activeOpacity={0.78}
+                  >
+                    <Text style={{ color: colors.text, fontSize: 12, fontWeight: "600" }}>
+                      {preset.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View style={{ flexDirection: "row", marginBottom: 10 }}>
                 <TouchableOpacity
-                  style={[localStyles.timeBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
+                  style={[
+                    localStyles.timeBtn,
+                    {
+                      borderColor: showDatePicker ? colors.primary : colors.border,
+                      backgroundColor: colors.card,
+                    },
+                  ]}
                   onPress={showDatepicker}
+                  activeOpacity={0.8}
                 >
-                  <Ionicons name="calendar-outline" size={18} color={colors.primary} style={{ marginRight: 6 }} />
-                  <Text style={{ color: colors.text }}>{date.toLocaleDateString()}</Text>
+                  <Ionicons name="calendar-outline" size={17} color={colors.primary} style={{ marginRight: 6 }} />
+                  <Text
+                    style={{ color: colors.text, fontWeight: "600", fontSize: 13, flexShrink: 1 }}
+                    numberOfLines={1}
+                  >
+                    {date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+                  </Text>
                 </TouchableOpacity>
                 <View style={{ width: 10 }} />
                 <TouchableOpacity
-                  style={[localStyles.timeBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
+                  style={[
+                    localStyles.timeBtn,
+                    {
+                      borderColor: showTimePicker ? colors.primary : colors.border,
+                      backgroundColor: colors.card,
+                    },
+                  ]}
                   onPress={showTimepicker}
+                  activeOpacity={0.8}
                 >
-                  <Ionicons name="time-outline" size={18} color={colors.primary} style={{ marginRight: 6 }} />
-                  <Text style={{ color: colors.text }}>
+                  <Ionicons name="time-outline" size={17} color={colors.primary} style={{ marginRight: 6 }} />
+                  <Text
+                    style={{ color: colors.text, fontWeight: "600", fontSize: 13, flexShrink: 1 }}
+                    numberOfLines={1}
+                  >
                     {time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </Text>
                 </TouchableOpacity>
               </View>
+              {Platform.OS === "ios" && showDatePicker && (
+                <View style={[localStyles.iosPickerWrap, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                  <DateTimePicker
+                    testID="datePicker"
+                    value={date}
+                    mode="date"
+                    display="spinner"
+                    onChange={onChangeScheduleDate}
+                    minimumDate={new Date()}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowDatePicker(false)}
+                    style={localStyles.iosPickerDone}
+                  >
+                    <Text style={{ color: colors.primary, fontWeight: "700", fontSize: 14 }}>Done</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {Platform.OS === "ios" && showTimePicker && (
+                <View style={[localStyles.iosPickerWrap, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                  <DateTimePicker
+                    testID="timePicker"
+                    value={time}
+                    mode="time"
+                    is24Hour={false}
+                    display="spinner"
+                    onChange={onChangeScheduleTime}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowTimePicker(false)}
+                    style={localStyles.iosPickerDone}
+                  >
+                    <Text style={{ color: colors.primary, fontWeight: "700", fontSize: 14 }}>Done</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {(() => {
+                const combined = getCombinedDateTime();
+                const isPast = combined.getTime() <= Date.now() + 60000;
+                return (
+                  <View
+                    style={[
+                      localStyles.scheduleSummary,
+                      {
+                        backgroundColor: isPast ? `${colors.error}14` : colors.tintPrimary,
+                        borderColor: isPast ? `${colors.error}44` : `${colors.primary}30`,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={isPast ? "alert-circle-outline" : "notifications-outline"}
+                      size={16}
+                      color={isPast ? colors.error : colors.primary}
+                      style={{ marginRight: 8 }}
+                    />
+                    <Text
+                      style={{
+                        color: isPast ? colors.error : colors.text,
+                        fontSize: 12.5,
+                        fontWeight: "600",
+                        flex: 1,
+                      }}
+                    >
+                      {isPast
+                        ? "Selected time is in the past — please pick a future time."
+                        : `Reminder set for ${formatDisplayDateTime(combined)}`}
+                    </Text>
+                  </View>
+                );
+              })()}
 
               <TouchableOpacity
                 style={[
@@ -1893,8 +2790,9 @@ export default function Index() {
                   <Text style={{ color: "white", fontWeight: "700", fontSize: 16 }}>Schedule Call</Text>
                 )}
               </TouchableOpacity>
+              </ScrollView>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
 
         {/* ── Weekly Preferences Modal ── */}
@@ -1911,6 +2809,41 @@ export default function Index() {
                 <TouchableOpacity onPress={() => setShowPreferencesModal(false)}>
                   <Ionicons name="close" size={24} color={colors.subtext} />
                 </TouchableOpacity>
+              </View>
+              <View style={localStyles.presetRow}>
+                {(
+                  [
+                    { key: "everyday", label: "Everyday" },
+                    { key: "weekdays", label: "Weekdays" },
+                    { key: "weekends", label: "Weekends" },
+                  ] as const
+                ).map((preset) => (
+                  <TouchableOpacity
+                    key={preset.key}
+                    style={[
+                      localStyles.presetChip,
+                      { backgroundColor: colors.card, borderColor: colors.border },
+                    ]}
+                    onPress={() => {
+                      const next = { ...tempWeeklyPreferences };
+                      (Object.keys(next) as (keyof WeeklyPreferences)[]).forEach((day) => {
+                        const isWeekend = day === "saturday" || day === "sunday";
+                        const enabled =
+                          preset.key === "everyday"
+                            ? true
+                            : preset.key === "weekdays"
+                              ? !isWeekend
+                              : isWeekend;
+                        next[day] = { calls: enabled, messages: enabled };
+                      });
+                      setTempWeeklyPreferences(next);
+                    }}
+                  >
+                    <Text style={{ color: colors.text, fontSize: 12, fontWeight: "600" }}>
+                      {preset.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
               </View>
               <ScrollView>
                 {Object.entries(tempWeeklyPreferences).map(([day, prefs]) => (
@@ -2040,7 +2973,10 @@ export default function Index() {
         <NotificationHistoryModal
           visible={notifHistoryVisible}
           onClose={() => setNotifHistoryVisible(false)}
-          onCallContact={(phoneOrContact, appId) => initiateCall(appId || "phone", phoneOrContact)}
+          onCallContact={(phoneOrContact, appId) => {
+            setNotifHistoryVisible(false);
+            void initiateCall(appId || "phone", phoneOrContact);
+          }}
         />
       </View>
     </Drawer>
@@ -2050,32 +2986,107 @@ export default function Index() {
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
 const localStyles = StyleSheet.create({
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
+  headerWrap: {
     paddingHorizontal: 16,
-    paddingBottom: 8,
+    paddingBottom: 10,
     borderBottomWidth: 1,
   },
-  menuBtn: { marginRight: 8, padding: 4 },
-  searchBar: {
+  headerTopRow: {
     flexDirection: "row",
     alignItems: "center",
-    flex: 1,
-    minWidth: 0,
-    borderRadius: 20,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderWidth: 1,
-    marginRight: 4,
+    gap: 10,
   },
-  scheduleBell: {
-    width: 34,
+  brandCluster: { flex: 1, minWidth: 0 },
+  greetingTitle: { fontSize: 17.5, fontWeight: "800", letterSpacing: -0.2 },
+  greetingSub: { fontSize: 11.5, fontWeight: "500", marginTop: 1 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  headerIconBtn: {
+    width: 36,
     height: 36,
-    marginLeft: 2,
+    borderRadius: 12,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
+  searchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: Platform.OS === "ios" ? 9 : 6,
+    borderWidth: 1,
+    marginTop: 10,
+  },
+  quickActionsRow: {
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 16,
+    marginBottom: 12,
+  },
+  quickActionTile: {
+    flex: 1,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    gap: 5,
+  },
+  quickActionIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  quickActionLabel: { fontSize: 11.5, fontWeight: "700" },
+  nextCallBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  nextCallIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  nextCallTitle: { fontSize: 13.5, fontWeight: "700" },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
+    marginTop: 2,
+    gap: 10,
+  },
+  sectionHeaderTitle: { fontSize: 17, fontWeight: "800", letterSpacing: -0.2 },
+  sectionHeaderSub: { fontSize: 11.5, marginTop: 1 },
+  moodPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  swipeTipBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  swipeTipText: { flex: 1, fontSize: 11.5, fontWeight: "600" },
   checkInOverlay: {
     flex: 1,
     alignItems: "center",
@@ -2099,17 +3110,36 @@ const localStyles = StyleSheet.create({
     marginBottom: 8,
   },
   checkInSkip: { alignItems: "center", paddingVertical: 10 },
-  drawer: { flex: 1, paddingBottom: 20 },
+  drawer: { flex: 1 },
   drawerHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 20,
-    paddingVertical: 20,
-    paddingTop: 50,
-    marginBottom: 16,
+    paddingHorizontal: 16,
+    paddingBottom: 18,
+    marginBottom: 14,
+    overflow: "hidden",
   },
-  drawerLogo: { width: 110, height: 48 },
+  drawerHeaderScrim: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(9,14,38,0.34)",
+  },
+  drawerCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(255,255,255,0.22)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.35)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  drawerTapCatcher: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 999,
+    elevation: 999,
+  },
+  drawerLogo: { width: 100, height: 42 },
   drawerSectionLabel: {
     fontSize: 11,
     fontWeight: "700",
@@ -2207,6 +3237,35 @@ const localStyles = StyleSheet.create({
   contactDropdownItem: { flexDirection: "row", alignItems: "center", padding: 10, borderBottomWidth: 1 },
   miniAvatar: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", marginRight: 10 },
   timeBtn: { flex: 1, flexDirection: "row", alignItems: "center", padding: 12, borderWidth: 1, borderRadius: 12 },
+  presetRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 },
+  presetChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 99,
+    borderWidth: 1,
+  },
+  iosPickerWrap: {
+    borderWidth: 1,
+    borderRadius: 14,
+    marginBottom: 12,
+    overflow: "hidden",
+  },
+  iosPickerDone: {
+    alignItems: "flex-end",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(148,163,184,0.35)",
+  },
+  scheduleSummary: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 14,
+  },
   scheduleBtn: { borderRadius: 14, paddingVertical: 16, alignItems: "center" },
   prefRow: {
     flexDirection: "row",

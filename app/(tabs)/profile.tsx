@@ -12,14 +12,21 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { AdMobBanner } from "../../components/AdMob";
 import { SafeAreaView } from "react-native-safe-area-context";
 import NotificationSettings from "../../components/NotificationSettings";
+import OnboardingFlow from "../../components/OnboardingFlow";
 import SubscriptionModal from "../../components/SubscriptionModal";
 import { ThemeSwitch } from "../../components/ThemeSwitch";
 import { COLORS } from "../../constants/theme";
+import { useDialog } from "../../contexts/DialogContext";
 import { useSubscription } from "../../contexts/SubscriptionContext";
 import { useTheme } from "../../contexts/ThemeContext";
+import {
+  BackupStatus,
+  backupToPhoneVault,
+  getBackupStatus,
+  restoreFromPhoneVault,
+} from "../../utils/localBackup";
 
 const heroBanner = require("../../assets/images/banners/banner-hero.png");
 const eliteBanner = require("../../assets/images/banners/banner-elite.png");
@@ -30,11 +37,19 @@ export default function Profile() {
   const { user } = useUser();
   const { signOut } = useAuth();
   const { colors } = useTheme();
+  const { showDialog, showConfirm, showToast } = useDialog();
   const [notificationModalVisible, setNotificationModalVisible] =
     useState(false);
   const [showPlanDetails, setShowPlanDetails] = useState(false);
   const [accountModalVisible, setAccountModalVisible] = useState(false);
   const [privacyModalVisible, setPrivacyModalVisible] = useState(false);
+  const [backupModalVisible, setBackupModalVisible] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<BackupStatus>({
+    linked: false,
+    lastBackupAt: null,
+  });
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [showOnboardingReplay, setShowOnboardingReplay] = useState(false);
 
   const userData = {
     name: user?.fullName || "Guest User",
@@ -42,46 +57,79 @@ export default function Profile() {
     imageUrl: user?.imageUrl,
     tier,
   };
-  const isElite = tier === "elite";
-  const isPremium = tier === "premium";
+  const isElite = tier !== "basic";
+  const isPremium = false;
 
-  const tierLabel = isElite ? "Elite ⭐" : isPremium ? "Premium" : "Basic";
-  const tierColor = isElite
-    ? "#D97706"
-    : isPremium
-      ? colors.primary
-      : colors.subtext;
+  const tierLabel = isElite ? "Pro ⭐" : "Free";
+  const tierColor = isElite ? "#D97706" : colors.subtext;
 
-  const settingsRows = [
+  const settingsGroups = [
     {
-      label: "Mood & Notification Settings",
-      icon: "notifications-outline",
-      color: "#7c3aed",
-      onPress: () => setNotificationModalVisible(true),
+      title: "Preferences",
+      rows: [
+        {
+          label: "Mood & Notifications",
+          subtitle: "Tone, daily nudge pace & holidays",
+          icon: "notifications-outline",
+          color: "#7c3aed",
+          onPress: () => setNotificationModalVisible(true),
+        },
+        {
+          label: "Welcome Guide",
+          subtitle: "Replay tour & adjust quick setup",
+          icon: "sparkles-outline",
+          color: "#EC4899",
+          onPress: () => setShowOnboardingReplay(true),
+        },
+      ],
     },
     {
-      label: "Subscription & Plans",
-      icon: "card-outline",
-      color: "#D97706",
-      onPress: () => setShowPlanDetails(true),
+      title: "Data & Privacy",
+      rows: [
+        {
+          label: "Phone Backup & Recovery",
+          subtitle: "On-device backup folder",
+          icon: "phone-portrait-outline",
+          color: "#0ea5e9",
+          onPress: () => {
+            void getBackupStatus().then(setBackupStatus);
+            setBackupModalVisible(true);
+          },
+        },
+        {
+          label: "Privacy",
+          subtitle: "How your contacts stay on-device",
+          icon: "lock-closed-outline",
+          color: "#10b981",
+          onPress: () => setPrivacyModalVisible(true),
+        },
+      ],
     },
     {
-      label: "Account",
-      icon: "person-circle-outline",
-      color: "#10b981",
-      onPress: () => setAccountModalVisible(true),
-    },
-    {
-      label: "Privacy",
-      icon: "lock-closed-outline",
-      color: "#0ea5e9",
-      onPress: () => setPrivacyModalVisible(true),
-    },
-    {
-      label: "Help & Support",
-      icon: "help-circle-outline",
-      color: "#6366f1",
-      onPress: () => Linking.openURL("mailto:support@callinster.com"),
+      title: "Account",
+      rows: [
+        {
+          label: "Subscription & Plans",
+          subtitle: `Current plan: ${tierLabel}`,
+          icon: "card-outline",
+          color: "#D97706",
+          onPress: () => setShowPlanDetails(true),
+        },
+        {
+          label: "Account Details",
+          subtitle: userData.email,
+          icon: "person-circle-outline",
+          color: "#6366f1",
+          onPress: () => setAccountModalVisible(true),
+        },
+        {
+          label: "Help & Support",
+          subtitle: "support@callinster.com",
+          icon: "help-circle-outline",
+          color: "#64748B",
+          onPress: () => Linking.openURL("mailto:support@callinster.com"),
+        },
+      ],
     },
   ];
 
@@ -178,10 +226,8 @@ export default function Profile() {
               ]}
             >
               {isElite
-                ? "Elite Membership Active ⭐"
-                : isPremium
-                  ? "Premium Active — Upgrade to Elite"
-                  : "Unlock More Features"}
+                ? "Callinster Pro Active ⭐"
+                : "Go Ad-Free with Pro"}
             </Text>
             <Text
               style={{
@@ -193,10 +239,8 @@ export default function Profile() {
               {isElite
                 ? expiresAt
                   ? `Active until ${new Date(expiresAt).toLocaleDateString()} · Tap to manage`
-                  : "Unlimited contacts, favorites & ad-free"
-                : isPremium
-                  ? "Get unlimited favorites & deletes with Elite"
-                  : "Try Premium or Elite free for 7 days"}
+                  : "Ad-free · Unlimited skips & full access"
+                : "Remove all ads & unlock unlimited skips"}
             </Text>
           </View>
           <Ionicons
@@ -222,7 +266,7 @@ export default function Profile() {
           {[
             { label: "Plan", value: tierLabel, color: tierColor },
             {
-              label: "Deletes/day",
+              label: "Skips/day",
               value: deletesLimit === Infinity ? "∞" : String(deletesLimit),
               color: colors.text,
             },
@@ -252,51 +296,64 @@ export default function Profile() {
           ))}
         </View>
 
-        {/* Settings Section */}
-        <View
-          style={[
-            pStyles.section,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[pStyles.sectionTitle, { color: colors.primary }]}>
-            Settings
-          </Text>
-          {settingsRows.map((row, i) => (
-            <TouchableOpacity
-              key={row.label}
+        {/* Grouped Settings Sections */}
+        {settingsGroups.map((group) => (
+          <View key={group.title} style={{ marginBottom: 14 }}>
+            <Text style={[pStyles.groupLabel, { color: colors.subtext }]}>
+              {group.title}
+            </Text>
+            <View
               style={[
-                pStyles.settingRow,
-                i < settingsRows.length - 1 && {
-                  borderBottomWidth: 1,
-                  borderBottomColor: colors.divider,
-                },
+                pStyles.section,
+                { backgroundColor: colors.surface, borderColor: colors.border },
               ]}
-              onPress={row.onPress}
             >
-              <View
-                style={[
-                  pStyles.settingIconWrap,
-                  { backgroundColor: `${row.color}1C` },
-                ]}
-              >
-                <Ionicons
-                  name={row.icon as any}
-                  size={20}
-                  color={row.color}
-                />
-              </View>
-              <Text style={[pStyles.settingLabel, { color: colors.text }]}>
-                {row.label}
-              </Text>
-              <Ionicons
-                name="chevron-forward"
-                size={16}
-                color={colors.subtext}
-              />
-            </TouchableOpacity>
-          ))}
-        </View>
+              {group.rows.map((row, i) => (
+                <TouchableOpacity
+                  key={row.label}
+                  activeOpacity={0.78}
+                  style={[
+                    pStyles.settingRow,
+                    i < group.rows.length - 1 && {
+                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomColor: colors.divider,
+                    },
+                  ]}
+                  onPress={row.onPress}
+                >
+                  <View
+                    style={[
+                      pStyles.settingIconWrap,
+                      { backgroundColor: `${row.color}18` },
+                    ]}
+                  >
+                    <Ionicons
+                      name={row.icon as any}
+                      size={19}
+                      color={row.color}
+                    />
+                  </View>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={[pStyles.settingLabel, { color: colors.text }]}>
+                      {row.label}
+                    </Text>
+                    <Text
+                      style={[pStyles.settingSub, { color: colors.subtext }]}
+                      numberOfLines={1}
+                    >
+                      {row.subtitle}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={16}
+                    color={colors.subtext}
+                  />
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        ))}
 
         {/* Sign Out */}
         <TouchableOpacity
@@ -304,10 +361,22 @@ export default function Profile() {
             pStyles.signOutBtn,
             {
               backgroundColor: colors.surface,
-              borderColor: `${colors.error}44`,
+              borderColor: `${colors.error}38`,
             },
           ]}
-          onPress={() => signOut()}
+          activeOpacity={0.8}
+          onPress={() =>
+            showConfirm({
+              title: "Sign Out",
+              message: "Are you sure you want to sign out of Callinster?",
+              confirmText: "Sign Out",
+              destructive: true,
+              icon: "log-out-outline",
+              onConfirm: () => {
+                void signOut();
+              },
+            })
+          }
         >
           <Ionicons
             name="log-out-outline"
@@ -322,7 +391,6 @@ export default function Profile() {
           </Text>
         </TouchableOpacity>
 
-        <AdMobBanner />
         <View style={{ height: 40 }} />
       </ScrollView>
 
@@ -360,6 +428,15 @@ export default function Profile() {
       <SubscriptionModal
         visible={showPlanDetails}
         onClose={() => setShowPlanDetails(false)}
+      />
+
+      {/* Interactive Onboarding Replay */}
+      <OnboardingFlow
+        visible={showOnboardingReplay}
+        userFirstName={user?.firstName || user?.fullName?.split(" ")[0] || undefined}
+        mode="replay"
+        onComplete={() => setShowOnboardingReplay(false)}
+        onClose={() => setShowOnboardingReplay(false)}
       />
 
       {/* Account Info Modal */}
@@ -495,6 +572,124 @@ export default function Profile() {
           </View>
         </View>
       </Modal>
+
+      {/* Phone Backup & Recovery Modal (Zero Cloud) */}
+      <Modal
+        animationType="slide"
+        transparent
+        visible={backupModalVisible}
+        onRequestClose={() => setBackupModalVisible(false)}
+      >
+        <View style={[pStyles.modalOverlay, { backgroundColor: colors.overlay }]}>
+          <View style={[pStyles.modalCard, { backgroundColor: colors.surface }]}>
+            <View style={pStyles.modalHeader}>
+              <Text style={[pStyles.modalTitle, { color: colors.text }]}>
+                Phone Backup & Recovery
+              </Text>
+              <TouchableOpacity onPress={() => setBackupModalVisible(false)}>
+                <Ionicons name="close" size={24} color={colors.subtext} />
+              </TouchableOpacity>
+            </View>
+            <Text
+              style={{
+                color: colors.textSecondary,
+                marginBottom: 14,
+                lineHeight: 21,
+                fontSize: 13.5,
+              }}
+            >
+              Save an on-device backup file directly to your phone&apos;s Documents or Downloads folder. Your contacts and preferences never touch any external database.
+              {"\n\n"}If you ever uninstall and reinstall Callinster, tap &ldquo;Restore from Phone&rdquo; to recover your favorites, VIPs, birthdays, and settings.
+            </Text>
+            <View
+              style={{
+                padding: 12,
+                borderRadius: 12,
+                backgroundColor: colors.card,
+                borderWidth: 1,
+                borderColor: colors.border,
+                marginBottom: 16,
+              }}
+            >
+              <Text style={{ color: colors.text, fontWeight: "700", fontSize: 13 }}>
+                Status: {backupStatus.linked ? "Linked to Phone Folder" : "Not linked yet"}
+              </Text>
+              <Text style={{ color: colors.subtext, fontSize: 12, marginTop: 4 }}>
+                {backupStatus.lastBackupAt
+                  ? `Last backup: ${new Date(backupStatus.lastBackupAt).toLocaleString()}`
+                  : "No local backup saved yet"}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={[
+                pStyles.doneBtn,
+                { backgroundColor: colors.primary, opacity: backupBusy ? 0.65 : 1, marginBottom: 10 },
+              ]}
+              disabled={backupBusy}
+              onPress={() => {
+                setBackupBusy(true);
+                void backupToPhoneVault()
+                  .then(({ savedAt }) => {
+                    setBackupStatus({ linked: true, lastBackupAt: savedAt });
+                    showToast({
+                      title: "Backup saved on phone",
+                      subtitle: "Your vault stays updated automatically.",
+                      tone: "success",
+                    });
+                  })
+                  .catch((error) => {
+                    showDialog({
+                      title: "Backup Not Completed",
+                      message: error instanceof Error ? error.message : "Could not save local backup.",
+                      tone: "error",
+                    });
+                  })
+                  .finally(() => setBackupBusy(false));
+              }}
+            >
+              <Text style={{ color: "#fff", fontWeight: "700" }}>
+                {backupBusy ? "Working..." : "Back Up to Phone Folder"}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                pStyles.doneBtn,
+                {
+                  backgroundColor: colors.card,
+                  borderWidth: 1.5,
+                  borderColor: colors.primary,
+                  opacity: backupBusy ? 0.65 : 1,
+                },
+              ]}
+              disabled={backupBusy}
+              onPress={() => {
+                setBackupBusy(true);
+                void restoreFromPhoneVault()
+                  .then(({ restoredKeys, createdAt }) => {
+                    showDialog({
+                      title: "Backup Restored",
+                      message: `Recovered ${restoredKeys} data groups from ${new Date(createdAt).toLocaleDateString()}.`,
+                      tone: "success",
+                    });
+                    setBackupModalVisible(false);
+                  })
+                  .catch((error) => {
+                    showDialog({
+                      title: "Restore Failed",
+                      message: error instanceof Error ? error.message : "Could not restore backup.",
+                      tone: "error",
+                    });
+                  })
+                  .finally(() => setBackupBusy(false));
+              }}
+            >
+              <Text style={{ color: colors.primary, fontWeight: "700" }}>
+                Restore from Phone
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -580,11 +775,19 @@ const pStyles = StyleSheet.create({
   statItem: { flex: 1, paddingVertical: 14, alignItems: "center" },
   statValue: { fontSize: 17, fontWeight: "800" },
   statLabel: { fontSize: 11, marginTop: 2, fontWeight: "600" },
+  groupLabel: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    letterSpacing: 0.7,
+    textTransform: "uppercase",
+    marginHorizontal: 20,
+    marginBottom: 6,
+  },
   section: {
     marginHorizontal: 16,
-    marginBottom: 12,
     borderRadius: 16,
-    padding: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
     borderWidth: 1,
   },
   sectionTitle: { fontSize: 15.5, fontWeight: "800", marginBottom: 10 },
@@ -601,7 +804,8 @@ const pStyles = StyleSheet.create({
     justifyContent: "center",
     marginRight: 12,
   },
-  settingLabel: { flex: 1, fontSize: 14.5, fontWeight: "500" },
+  settingLabel: { fontSize: 14.5, fontWeight: "700" },
+  settingSub: { fontSize: 11.5, marginTop: 1.5 },
   signOutBtn: {
     marginHorizontal: 16,
     marginBottom: 12,

@@ -2,19 +2,17 @@ import { Ionicons } from "@expo/vector-icons";
 import React, { useRef, useState } from "react";
 import {
   Animated,
-  Dimensions,
   FlatList,
   ImageBackground,
   Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { COLORS } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
-
-const { width } = Dimensions.get("window");
 
 interface CallinsterCarouselProps {
   visible: boolean;
@@ -34,7 +32,7 @@ const SLIDES = [
     id: "2",
     title: "Smart Non-Repeating Rotation",
     description:
-      "Callinster rotates through your circle so contacts are not repeated until everyone has had a turn. Basic includes up to five VIP contacts; the saved Favorites list is an Elite feature.",
+      "Callinster rotates through your circle so contacts are not repeated until everyone has had a turn. Save your closest people to Favorites and VIPs for free.",
     icon: "sync-circle" as const,
     banner: require("../assets/images/banners/banner-motivation.png"),
   },
@@ -61,12 +59,22 @@ const CallinsterCarousel: React.FC<CallinsterCarouselProps> = ({
   onClose,
 }) => {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
   const scrollX = useRef(new Animated.Value(0)).current;
   const [currentIndex, setCurrentIndex] = useState(0);
   const carouselRef = useRef<FlatList>(null);
 
   const renderItem = ({ item }: { item: (typeof SLIDES)[number] }) => (
-    <View style={[styles.slide, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+    <View
+      style={[
+        styles.slide,
+        {
+          width: Math.max(0, width - 40),
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+        },
+      ]}
+    >
       <ImageBackground
         source={item.banner}
         style={styles.bannerBox}
@@ -117,12 +125,17 @@ const CallinsterCarousel: React.FC<CallinsterCarouselProps> = ({
           horizontal
           pagingEnabled
           showsHorizontalScrollIndicator={false}
+          getItemLayout={(_, index) => ({
+            length: width,
+            offset: width * index,
+            index,
+          })}
           onScroll={Animated.event(
             [{ nativeEvent: { contentOffset: { x: scrollX } } }],
             { useNativeDriver: false }
           )}
           onMomentumScrollEnd={(e) => {
-            const index = Math.round(e.nativeEvent.contentOffset.x / width);
+            const index = Math.round(e.nativeEvent.contentOffset.x / Math.max(width, 1));
             setCurrentIndex(index);
           }}
           keyExtractor={(item) => item.id}
@@ -209,7 +222,6 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   slide: {
-    width: width - 40,
     marginHorizontal: 20,
     marginVertical: 20,
     padding: 22,

@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../contexts/ThemeContext";
 import { NotificationRecord, NotificationStatus } from "../types/callinster";
 import {
@@ -28,6 +29,7 @@ export default function NotificationHistoryModal({
   onCallContact,
 }: NotificationHistoryModalProps) {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [records, setRecords] = useState<NotificationRecord[]>([]);
   const [filter, setFilter] = useState<"all" | NotificationStatus>("all");
 
@@ -68,9 +70,9 @@ export default function NotificationHistoryModal({
       case "attended":
         return { label: "Attended", color: colors.success, icon: "checkmark-circle" as const };
       case "rejected":
-        return { label: "Rejected", color: colors.error, icon: "close-circle" as const };
+        return { label: "Missed", color: colors.error, icon: "close-circle" as const };
       default:
-        return { label: "Pending", color: colors.warning, icon: "time" as const };
+        return { label: "Upcoming", color: colors.warning, icon: "time" as const };
     }
   };
 
@@ -82,14 +84,23 @@ export default function NotificationHistoryModal({
       onRequestClose={onClose}
     >
       <View style={[hStyles.overlay, { backgroundColor: colors.overlay }]}>
-        <View style={[hStyles.sheet, { backgroundColor: colors.surface }]}>
+        <View
+          style={[
+            hStyles.sheet,
+            {
+              backgroundColor: colors.surface,
+              paddingBottom: Math.max(insets.bottom, 16) + 8,
+            },
+          ]}
+        >
+          <View style={[hStyles.sheetHandle, { backgroundColor: colors.border }]} />
           <View style={hStyles.header}>
-            <View>
+            <View style={{ flex: 1, paddingRight: 8 }}>
               <Text style={[hStyles.title, { color: colors.text }]}>
-                Notification Activity
+                Activity
               </Text>
-              <Text style={{ fontSize: 12, color: colors.subtext, marginTop: 2 }}>
-                Unattended notifications are automatically marked rejected
+              <Text style={{ fontSize: 12.5, color: colors.subtext, marginTop: 2 }}>
+                Your recent & upcoming call reminders
               </Text>
             </View>
             <TouchableOpacity onPress={onClose} style={hStyles.closeBtn}>
@@ -117,7 +128,7 @@ export default function NotificationHistoryModal({
                 {counts.rejected}
               </Text>
               <Text style={[hStyles.statLabel, { color: colors.subtext }]}>
-                Rejected
+                Missed
               </Text>
             </View>
             <View style={hStyles.statBox}>
@@ -151,10 +162,13 @@ export default function NotificationHistoryModal({
                       color: active ? "#FFFFFF" : colors.textSecondary,
                       fontSize: 12,
                       fontWeight: "700",
-                      textTransform: "capitalize",
                     }}
                   >
-                    {tab}
+                    {tab === "rejected"
+                      ? "Missed"
+                      : tab === "pending"
+                        ? "Upcoming"
+                        : tab.charAt(0).toUpperCase() + tab.slice(1)}
                   </Text>
                 </TouchableOpacity>
               );
@@ -281,8 +295,15 @@ const hStyles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingHorizontal: 18,
-    paddingTop: 20,
+    paddingTop: 12,
     maxHeight: "88%",
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    marginBottom: 14,
   },
   header: {
     flexDirection: "row",

@@ -21,6 +21,7 @@ import {
   RewardedAdEventType,
   TestIds,
 } from "react-native-google-mobile-ads";
+import * as Notifications from "expo-notifications";
 import {
   ActivityIndicator,
   Platform,
@@ -28,15 +29,15 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useSubscription } from "../contexts/SubscriptionContext";
+import { useTheme } from "../contexts/ThemeContext";
 
 // ─── Ad unit IDs ─────────────────────────────────────────────────────────────
 //
-// Google's test ads are used in development and in any build made with
-// EXPO_PUBLIC_ADMOB_TEST_ADS=true (the EAS "preview" profile sets it). Never tap
-// live ads on your own phone: AdMob can suspend the account for invalid clicks.
-const USE_TEST_ADS =
-  __DEV__ || process.env.EXPO_PUBLIC_ADMOB_TEST_ADS === "true";
+// Production ad unit IDs are used by default so live ads show in all builds.
+// Set EXPO_PUBLIC_ADMOB_TEST_ADS=true only if you explicitly want Google test ads.
+const USE_TEST_ADS = process.env.EXPO_PUBLIC_ADMOB_TEST_ADS === "true";
 
 /** Returns null when a live build has no unit for this format, so that format is skipped. */
 function pickUnit(
@@ -54,7 +55,7 @@ function pickUnit(
 export const adUnits = {
   appOpen: pickUnit(
     TestIds.APP_OPEN,
-    "ca-app-pub-5592901106185844/3585422006",
+    "ca-app-pub-5592901106185844/3585442006",
     process.env.EXPO_PUBLIC_ADMOB_IOS_APP_OPEN_ID
   ),
   banner: pickUnit(
@@ -78,6 +79,9 @@ export const adUnits = {
 
 /** Minimum time between any two full-screen ads (app-open, interstitial, rewarded). */
 const INTERSTITIAL_MIN_GAP_MS = 3 * 60 * 1000;
+/** Cooldown between app-open ads so quick launches are never annoying. */
+const APP_OPEN_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+const LAST_APP_OPEN_AD_KEY = "@callinster/last_app_open_ad_at";
 /** How long to wait for a rewarded ad to load after the user taps the button. */
 const REWARDED_LOAD_TIMEOUT_MS = 15_000;
 
@@ -96,8 +100,8 @@ type AdsContextValue = {
   privacyOptionsRequired: boolean;
   /** Shows a preloaded interstitial if one is ready and the frequency cap allows. */
   showInterstitialIfReady: () => boolean;
-  /** Shows a rewarded ad. Grant the reward only on "earned". */
-  showRewarded: () => Promise<RewardedResult>;
+  /** Shows a rewarded ad. Calls `onEarned` immediately on EARNED_REWARD (survives unmount/races). */
+  showRewarded: (onEarned?: () => void) => Promise<RewardedResult>;
 };
 
 export type RewardedResult = "earned" | "dismissed" | "unavailable";
@@ -205,7 +209,14 @@ export function AdMobProvider({ children }: React.PropsWithChildren) {
   // ── Rewarded: keep one preloaded ──
   const rewardedRef = useRef<RewardedAd | null>(null);
   const loadWaitersRef = useRef<((loaded: boolean) => void)[]>([]);
-  const sessionRef = useRef<{ earned: boolean; resolve: (result: RewardedResult) => void } | null>(null);
+  const closeGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionRef = useRef<{
+    earned: boolean;
+    granted: boolean;
+    opened: boolean;
+    onEarned?: () => void;
+    resolve: (result: RewardedResult) => void;
+  } | null>(null);
 
   useEffect(() => {
     if (!adsEnabled || !adUnits.rewarded) return;
@@ -213,15 +224,35 @@ export function AdMobProvider({ children }: React.PropsWithChildren) {
     let attempt = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
+    const clearCloseGrace = () => {
+      if (closeGraceTimerRef.current) {
+        clearTimeout(closeGraceTimerRef.current);
+        closeGraceTimerRef.current = null;
+      }
+    };
     const notifyWaiters = (loaded: boolean) => {
       const waiters = loadWaitersRef.current;
       loadWaitersRef.current = [];
       waiters.forEach((resolve) => resolve(loaded));
     };
-    const endSession = () => {
+    const grantOnce = () => {
+      const session = sessionRef.current;
+      if (!session) return;
+      session.earned = true;
+      if (!session.granted) {
+        session.granted = true;
+        try {
+          session.onEarned?.();
+        } catch (err) {
+          console.error("Reward callback failed:", err);
+        }
+      }
+    };
+    const finishSession = (result: RewardedResult) => {
+      clearCloseGrace();
       const session = sessionRef.current;
       sessionRef.current = null;
-      session?.resolve(session.earned ? "earned" : "dismissed");
+      session?.resolve(result);
     };
 
     const unsubs = [
@@ -229,18 +260,40 @@ export function AdMobProvider({ children }: React.PropsWithChildren) {
         attempt = 0;
         notifyWaiters(true);
       }),
+      ad.addAdEventListener(AdEventType.OPENED, () => {
+        if (sessionRef.current) sessionRef.current.opened = true;
+      }),
       ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => {
-        if (sessionRef.current) sessionRef.current.earned = true;
+        grantOnce();
+        // If CLOSED already fired and we're waiting in the grace window, finish now.
+        if (closeGraceTimerRef.current) {
+          finishSession("earned");
+        }
       }),
       ad.addAdEventListener(AdEventType.CLOSED, () => {
         markFullScreenAd();
-        endSession();
+        const session = sessionRef.current;
+        if (session?.earned) {
+          finishSession("earned");
+        } else if (session) {
+          // Android can emit CLOSED slightly before EARNED_REWARD; wait briefly before
+          // treating the view as dismissed so earned skips are never lost.
+          clearCloseGrace();
+          closeGraceTimerRef.current = setTimeout(() => {
+            const latest = sessionRef.current;
+            finishSession(latest?.earned ? "earned" : "dismissed");
+          }, 1000);
+        }
         ad.load();
       }),
       ad.addAdEventListener(AdEventType.ERROR, (error) => {
         console.warn("Rewarded ad failed:", error);
         notifyWaiters(false);
-        endSession();
+        const session = sessionRef.current;
+        // Only abort the active session if the ad never opened or earned a reward.
+        if (session && !session.earned && !session.opened) {
+          finishSession("unavailable");
+        }
         retryTimer = setTimeout(() => ad.load(), retryDelay(attempt++));
       }),
     ];
@@ -250,13 +303,16 @@ export function AdMobProvider({ children }: React.PropsWithChildren) {
     return () => {
       unsubs.forEach((unsub) => unsub());
       if (retryTimer) clearTimeout(retryTimer);
+      clearCloseGrace();
       notifyWaiters(false);
-      endSession();
+      if (sessionRef.current) {
+        finishSession(sessionRef.current.earned ? "earned" : "unavailable");
+      }
       rewardedRef.current = null;
     };
   }, [adsEnabled]);
 
-  const showRewarded = useCallback(async (): Promise<RewardedResult> => {
+  const showRewarded = useCallback(async (onEarned?: () => void): Promise<RewardedResult> => {
     const ad = rewardedRef.current;
     if (!adsEnabled || !ad || sessionRef.current) return "unavailable";
 
@@ -277,7 +333,13 @@ export function AdMobProvider({ children }: React.PropsWithChildren) {
     }
 
     return new Promise<RewardedResult>((resolve) => {
-      sessionRef.current = { earned: false, resolve };
+      sessionRef.current = {
+        earned: false,
+        granted: false,
+        opened: false,
+        onEarned,
+        resolve,
+      };
       ad.show().catch((error) => {
         console.warn("Rewarded ad could not be shown:", error);
         sessionRef.current = null;
@@ -304,6 +366,7 @@ export function AdMobProvider({ children }: React.PropsWithChildren) {
 
 export function AdMobBanner() {
   const { adsEnabled, privacyOptionsRequired } = useAds();
+  const { colors } = useTheme();
   // A failed banner never retries by itself, so remount it after a pause.
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -319,7 +382,18 @@ export function AdMobBanner() {
   if (!adsEnabled && !privacyOptionsRequired) return null;
 
   return (
-    <View style={{ alignItems: "center", minHeight: failed ? 0 : 50, marginVertical: failed ? 0 : 8 }}>
+    <View
+      style={{
+        alignItems: "center",
+        justifyContent: "center",
+        width: "100%",
+        backgroundColor: colors.background,
+        borderTopWidth: failed ? 0 : 1,
+        borderTopColor: colors.border,
+        minHeight: failed ? 0 : 52,
+        paddingVertical: failed ? 0 : 4,
+      }}
+    >
       {adsEnabled && adUnits.banner && !failed ? (
         <BannerAd
           key={attempt}
@@ -338,7 +412,7 @@ export function AdMobBanner() {
               console.error("Could not open ad privacy options:", error);
             });
           }}
-          style={{ padding: 6 }}
+          style={{ padding: 4 }}
         >
           <Text style={{ color: "#64748B", fontSize: 11 }}>Privacy options</Text>
         </TouchableOpacity>
@@ -347,7 +421,7 @@ export function AdMobBanner() {
   );
 }
 
-// ─── App-open ad (once per launch, after onboarding) ─────────────────────────
+// ─── App-open ad (at most once every 4h, after onboarding, never on notification tap) ───
 
 export function AppOpenAdOnLaunch() {
   const { adsEnabled } = useAds();
@@ -362,9 +436,21 @@ export function AppOpenAdOnLaunch() {
     let unsubscribeClosed = () => {};
     const loadAd = async () => {
       if (!(await AsyncStorage.getItem("@callinster/onboarding_complete"))) return;
+      // Never interrupt a user launching the app directly from a call/reminder notification.
+      try {
+        if (Notifications.getLastNotificationResponse()) return;
+      } catch {
+        // Ignore on unsupported platforms
+      }
+      const lastShownRaw = await AsyncStorage.getItem(LAST_APP_OPEN_AD_KEY);
+      const lastShown = lastShownRaw ? Number(lastShownRaw) : 0;
+      if (Number.isFinite(lastShown) && Date.now() - lastShown < APP_OPEN_COOLDOWN_MS) {
+        return;
+      }
       const ad = AppOpenAd.createForAdRequest(appOpenUnit);
       unsubscribeLoaded = ad.addAdEventListener(AdEventType.LOADED, () => {
         markFullScreenAd();
+        void AsyncStorage.setItem(LAST_APP_OPEN_AD_KEY, String(Date.now())).catch(() => {});
         void ad.show().catch((error) => {
           console.warn("App-open ad could not be shown:", error);
         });
@@ -394,12 +480,17 @@ export function RewardedAdButton({
   label,
   onReward,
   onUnavailable,
+  onDismissed,
+  variant = "link",
 }: {
   label: string;
   onReward: () => void;
   onUnavailable?: () => void;
+  onDismissed?: () => void;
+  variant?: "link" | "button";
 }) {
   const { adsEnabled, showRewarded } = useAds();
+  const { colors } = useTheme();
   const [loading, setLoading] = useState(false);
   const mounted = useRef(true);
   useEffect(
@@ -412,12 +503,48 @@ export function RewardedAdButton({
 
   const handlePress = async () => {
     setLoading(true);
-    const result = await showRewarded();
+    let rewardFired = false;
+    const result = await showRewarded(() => {
+      rewardFired = true;
+      onReward();
+    });
     if (mounted.current) setLoading(false);
-    if (result === "earned") onReward();
+    if (result === "earned" && !rewardFired) onReward();
     else if (result === "unavailable") onUnavailable?.();
-    // "dismissed": the user closed the ad early, so no reward and no error message.
+    else if (result === "dismissed") onDismissed?.();
   };
+
+  if (variant === "button") {
+    return (
+      <TouchableOpacity
+        onPress={() => void handlePress()}
+        disabled={loading}
+        style={{
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 8,
+          paddingVertical: 13,
+          paddingHorizontal: 16,
+          borderRadius: 12,
+          borderWidth: 1.5,
+          borderColor: colors.primary,
+          backgroundColor: `${colors.primary}12`,
+          opacity: loading ? 0.7 : 1,
+        }}
+      >
+        {loading ? (
+          <ActivityIndicator size="small" color={colors.primary} />
+        ) : (
+          <Ionicons name="play-circle-outline" size={20} color={colors.primary} />
+        )}
+        <Text style={{ color: colors.primary, fontSize: 14, fontWeight: "700" }}>
+          {loading ? "Loading ad..." : label}
+        </Text>
+      </TouchableOpacity>
+    );
+  }
 
   return (
     <TouchableOpacity

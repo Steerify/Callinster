@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Alert,
   ScrollView,
   StyleSheet,
   Switch,
@@ -18,14 +17,14 @@ import {
   getAIRemindersEnabled,
   getNudgesPerDay,
   getNudgeTimes,
-  notifyNotificationSettingsChanged,
-  NUDGES_PER_DAY_MAX,
-  NUDGES_PER_DAY_MIN,
-  setNudgesPerDay,
   getReminderPreferences,
   getUserMood,
   MOOD_OPTIONS,
+  notifyNotificationSettingsChanged,
+  NUDGES_PER_DAY_MAX,
+  NUDGES_PER_DAY_MIN,
   setAIRemindersEnabled,
+  setNudgesPerDay,
   setReminderPreferences,
   setUserMood,
 } from "../utils/notificationEngine";
@@ -62,7 +61,7 @@ export default function NotificationSettings({
     if (value === perDay) return;
     setPerDay(value);
     await setNudgesPerDay(value);
-    changed(1200);
+    changed(500);
   };
 
   useEffect(() => {
@@ -91,12 +90,6 @@ export default function NotificationSettings({
       await clearPreviousSmartReminders();
     }
     changed();
-    Alert.alert(
-      value ? "Daily Reminders Enabled" : "Daily Reminders Paused",
-      value
-        ? `Callinster will send ${perDay} contact nudge${perDay === 1 ? "" : "s"} a day, tuned to your mood and the season.`
-        : "Daily contact nudges are paused. Manually scheduled calls remain active."
-    );
   };
 
   const handleAISwitch = async (value: boolean) => {
@@ -109,12 +102,6 @@ export default function NotificationSettings({
     setHolidayRemindersEnabled(value);
     await setReminderPreferences({ holidayEnabled: value });
     changed();
-    Alert.alert(
-      value ? "Holiday Reminders Enabled" : "Holiday Reminders Paused",
-      value
-        ? "Christmas, New Year, Mother's Day and other special days will steer nudges to the right people."
-        : "Holiday call reminders are paused."
-    );
   };
 
   const handleMoodSelect = async (nextMood: UserMood) => {

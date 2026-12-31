@@ -1,44 +1,41 @@
 import { useSSO } from "@clerk/clerk-expo";
-import { FontAwesome5 } from "@expo/vector-icons";
+import { FontAwesome5, Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Animated,
-  Dimensions,
   ImageBackground,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useDialog } from "../../contexts/DialogContext";
 
 // Required by Clerk's useSSO so the OAuth browser session can hand control back to the app.
 WebBrowser.maybeCompleteAuthSession();
 
 const backgroundImage = require("../../assets/images/CallinsterBg.png");
-const { height } = Dimensions.get("window");
 
 const phrases = [
-  "Think Smart, Grow Your Horizon.",
-  "Forge Connections, Fuel Success.",
-  "Unlock Your Contacts, Own Your Network.",
-  "Engage Boldly, Prosper Wildly.",
-  "Rise Higher, Network Stronger.",
-  "Your Circle, Your Fortune.",
-  "Genuine Links, Real Growth.",
-  "Connect Deep, Expand Wide.",
-  "One Tap, Infinite Paths.",
-  "Contacts That Truly Matter.",
-  "From Hello to Hero.",
-  "Network Today, Win Tomorrow.",
+  "5 people to call each day.",
+  "Stay close without the overwhelm.",
+  "Small check-ins build lasting bonds.",
+  "Never lose touch with who matters.",
+  "Gentle reminders, zero guilt.",
+  "Your inner circle, always top of mind.",
+  "A quick hello means more than you think.",
+  "Keep friendships warm, effortlessly.",
 ];
 
 export default function Login() {
   const { startSSOFlow } = useSSO();
+  const { showDialog } = useDialog();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const [displayedText, setDisplayedText] = useState("");
   const [phraseIndex, setPhraseIndex] = useState(0);
@@ -107,26 +104,33 @@ export default function Login() {
       // Clerk needs more info than Google provided (e.g. a required field in the dashboard).
       if (signUp?.status === "missing_requirements") {
         const missing = [...(signUp.missingFields ?? []), ...(signUp.unverifiedFields ?? [])];
-        Alert.alert(
-          "Sign-Up Incomplete",
-          `Your account needs: ${missing.join(", ") || "additional details"}. ` +
-            "Turn these off as required fields in the Clerk dashboard, or contact support."
-        );
+        showDialog({
+          title: "Sign-Up Incomplete",
+          message:
+            `Your account needs: ${missing.join(", ") || "additional details"}. ` +
+            "Turn these off as required fields in the Clerk dashboard, or contact support.",
+          tone: "warning",
+        });
         return;
       }
 
-      Alert.alert("Sign-In Not Completed", "Google sign-in did not finish. Please try again.");
+      showDialog({
+        title: "Sign-In Not Completed",
+        message: "Google sign-in did not finish. Please try again.",
+        tone: "warning",
+      });
     } catch (error: any) {
       console.error("Error during Google Sign-In:", error);
       // Surface Clerk's real reason so failures can be diagnosed from a screenshot.
       const clerkMessage =
         error?.errors?.[0]?.longMessage || error?.errors?.[0]?.message || error?.message;
-      Alert.alert(
-        "Sign-In Unavailable",
-        clerkMessage
+      showDialog({
+        title: "Sign-In Unavailable",
+        message: clerkMessage
           ? `Could not complete Google Sign-In:\n${clerkMessage}`
-          : "Could not complete Google Sign-In. Please check your connection and try again."
-      );
+          : "Could not complete Google Sign-In. Please check your connection and try again.",
+        tone: "error",
+      });
     } finally {
       setSigningIn(false);
     }
@@ -140,10 +144,26 @@ export default function Login() {
     >
       <View style={styles.overlay} />
 
-      <View style={styles.loginContainer}>
-        <View style={styles.brandSection} />
+      <View
+        style={[
+          styles.loginSection,
+          { paddingBottom: Math.max(insets.bottom, 20) + 18 },
+        ]}
+      >
+        <View style={styles.featurePills}>
+          {[
+            { icon: "people-outline" as const, label: "5 a Day" },
+            { icon: "notifications-outline" as const, label: "Smart Reminders" },
+            { icon: "shield-checkmark-outline" as const, label: "Private" },
+          ].map((pill) => (
+            <View key={pill.label} style={styles.featurePill}>
+              <Ionicons name={pill.icon} size={12.5} color="rgba(226,232,240,0.9)" />
+              <Text style={styles.featurePillText}>{pill.label}</Text>
+            </View>
+          ))}
+        </View>
 
-        <View style={styles.loginSection}>
+        <View style={styles.glassPanel}>
           <Animated.Text
             style={[
               styles.appName,
@@ -168,7 +188,7 @@ export default function Login() {
             ) : (
               <FontAwesome5
                 name="google"
-                size={19}
+                size={17}
                 color="#1877F3"
                 style={{ marginRight: 10 }}
               />
@@ -191,65 +211,91 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   overlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(9,18,62,0.42)",
-  },
-  loginContainer: { flex: 1 },
-  brandSection: { marginTop: height * 0.12 },
-  appName: {
-    fontSize: 17,
-    fontWeight: "600",
-    fontFamily: "JetBrainsMono-Medium",
-    color: "#ffffff",
-    letterSpacing: 0.4,
-    textAlign: "center",
-    marginBottom: 8,
-    paddingHorizontal: 20,
-    lineHeight: 26,
-    textShadowColor: "rgba(124,58,237,0.65)",
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 8,
-  },
-  cursor: {
-    color: "#c090f1",
-    fontWeight: "200",
+    backgroundColor: "rgba(9,14,38,0.28)",
   },
   loginSection: {
     flex: 1,
     width: "100%",
-    paddingHorizontal: 24,
-    paddingBottom: 68,
+    paddingHorizontal: 20,
     alignItems: "center",
     justifyContent: "flex-end",
+  },
+  featurePills: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+    marginBottom: 14,
+  },
+  featurePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 99,
+    backgroundColor: "rgba(9,14,38,0.48)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255,255,255,0.22)",
+  },
+  featurePillText: {
+    color: "rgba(248,250,252,0.92)",
+    fontSize: 11.5,
+    fontWeight: "600",
+    letterSpacing: 0.1,
+  },
+  glassPanel: {
+    width: "100%",
+    backgroundColor: "rgba(9,14,38,0.62)",
+    borderRadius: 24,
+    paddingHorizontal: 20,
+    paddingVertical: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255,255,255,0.18)",
+    alignItems: "center",
+  },
+  appName: {
+    fontSize: 15.5,
+    fontWeight: "500",
+    fontFamily: "JetBrainsMono-Medium",
+    color: "#F8FAFC",
+    letterSpacing: 0.2,
+    textAlign: "center",
+    marginBottom: 20,
+    minHeight: 46,
+    lineHeight: 23,
+  },
+  cursor: {
+    color: "#c090f1",
+    fontWeight: "200",
   },
   googleButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#ffffff",
-    paddingVertical: 16,
-    paddingHorizontal: 28,
-    borderRadius: 18,
-    marginBottom: 18,
-    marginTop: 36,
+    paddingVertical: 15,
+    paddingHorizontal: 24,
+    borderRadius: 14,
+    marginBottom: 14,
     width: "100%",
-    maxWidth: 320,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.2,
-    shadowRadius: 16,
-    elevation: 6,
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    elevation: 5,
   },
   googleButtonText: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: "700",
     color: "#091556",
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
   },
   termsText: {
     textAlign: "center",
-    fontSize: 12,
-    color: "rgba(255,255,255,0.7)",
-    maxWidth: 280,
-    lineHeight: 18,
+    fontSize: 11.5,
+    color: "rgba(226,232,240,0.68)",
+    maxWidth: 270,
+    lineHeight: 16.5,
   },
 });

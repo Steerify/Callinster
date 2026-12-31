@@ -29,9 +29,114 @@ import {
 import { contactCountry, Country, detectHomeCountry, foreignCountries } from "./phoneCountry";
 import { pickContactsForNotifications } from "./contactRotation";
 import { buildInsights, getInteractions } from "./userInsights";
+import { defaultVipPreference, getCadenceDays, getVipPreferences } from "./vipPreferences";
 
 export const SMART_REMINDER_CHANNEL_ID = "call-notifications";
 export const VIP_REMINDER_CHANNEL_ID = "vip-call-notifications";
+export const VIP_NOTIFICATION_CATEGORY = "vip-call-actions";
+export const VIP_ACTION_CALL = "vip-action-call";
+export const VIP_ACTION_WHATSAPP = "vip-action-whatsapp";
+export const VIP_ACTION_SNOOZE_1H = "vip-action-snooze-1h";
+
+/**
+ * Registers native action buttons directly on VIP heads-up & lock-screen notifications
+ * so users can Call, WhatsApp, or Snooze 1h straight from outside the app.
+ */
+export async function registerVipNotificationCategory(): Promise<void> {
+  if (Platform.OS === "web") return;
+  try {
+    await Notifications.setNotificationCategoryAsync(VIP_NOTIFICATION_CATEGORY, [
+      {
+        identifier: VIP_ACTION_CALL,
+        buttonTitle: "Call",
+        options: { opensAppToForeground: true },
+      },
+      {
+        identifier: VIP_ACTION_WHATSAPP,
+        buttonTitle: "WhatsApp",
+        options: { opensAppToForeground: true },
+      },
+      {
+        identifier: VIP_ACTION_SNOOZE_1H,
+        buttonTitle: "Snooze 1h",
+        options: { opensAppToForeground: false },
+      },
+    ]);
+  } catch (error) {
+    console.warn("Could not register VIP notification category:", error);
+  }
+}
+
+/**
+ * Schedules a one-shot VIP snooze notification (works from inside or outside the app).
+ */
+export async function scheduleVipSnooze(params: {
+  contactId?: string;
+  contactName: string;
+  contactPhone?: string;
+  minutes: number;
+  defaultApp?: string;
+}): Promise<string | null> {
+  try {
+    if (Platform.OS === "android") {
+      await Notifications.setNotificationChannelAsync(VIP_REMINDER_CHANNEL_ID, {
+        name: "VIP Call Notifications",
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 250, 250],
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      });
+    }
+    await registerVipNotificationCategory();
+    const when = new Date(Date.now() + params.minutes * 60_000);
+    const title = `⭐ VIP Reminder: ${params.contactName}`;
+    const body =
+      params.minutes >= 60
+        ? "Snoozed reminder — tap to pick how to reach out."
+        : `Snoozed for ${params.minutes}m — ready to reach out?`;
+    const notificationId = await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        sound: true,
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        categoryIdentifier: VIP_NOTIFICATION_CATEGORY,
+        data: {
+          type: "vip-reminder",
+          contactId: params.contactId,
+          contactName: params.contactName,
+          contact: params.contactPhone || "",
+          app: params.defaultApp,
+          vip: true,
+          snoozed: true,
+        },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: when,
+        channelId: Platform.OS === "android" ? VIP_REMINDER_CHANNEL_ID : undefined,
+      },
+    });
+    await recordNotificationEvent({
+      id: `vip-snooze-${when.getTime()}-${params.contactId ?? params.contactName}`,
+      notificationId,
+      type: "vip-reminder",
+      contactId: params.contactId,
+      contactName: params.contactName,
+      contactPhone: params.contactPhone,
+      app: params.defaultApp,
+      vip: true,
+      title,
+      body,
+      scheduledFor: when.toISOString(),
+      status: "pending",
+      createdAt: new Date().toISOString(),
+    });
+    return notificationId;
+  } catch (error) {
+    console.warn("Could not schedule VIP snooze:", error);
+    return null;
+  }
+}
 
 const KEYS = {
   MOOD: "@callinster/user_mood",
@@ -194,12 +299,19 @@ function getFirstName(fullName: string): string {
   return trimmed.split(/\s+/)[0] || trimmed;
 }
 
-function preferredCallApp(contactId: string, interactions: Awaited<ReturnType<typeof getInteractions>>): string {
+function preferredCallApp(
+  contactId: string,
+  interactions: Awaited<ReturnType<typeof getInteractions>>
+): string | undefined {
   const appIds: Record<string, string> = {
     call: "phone",
     phone: "phone",
     whatsapp: "whatsapp",
     "whatsapp business": "whatsappbiz",
+    telegram: "telegram",
+    messenger: "messenger",
+    facebook: "messenger",
+    snapchat: "snapchat",
   };
   const counts = new Map<string, number>();
   for (const interaction of interactions) {
@@ -207,7 +319,7 @@ function preferredCallApp(contactId: string, interactions: Awaited<ReturnType<ty
     const appId = appIds[interaction.app.trim().toLowerCase()];
     if (appId) counts.set(appId, (counts.get(appId) || 0) + 1);
   }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "phone";
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
 export function buildRealisticNotificationContent(
@@ -825,6 +937,7 @@ export async function syncSmartNotifications(params: {
 
   const scheduledIds: string[] = [];
   const newHistoryEntries: NotificationRecord[] = [];
+  const vipPrefsMap = await getVipPreferences();
   for (const item of plans.flatMap((p) => p.items)) {
     const when = new Date(item.at);
     const contact = byId.get(item.contactId);
@@ -832,13 +945,18 @@ export async function syncSmartNotifications(params: {
     const isVip = vipIds.includes(contact.id);
     const title = isVip ? `⭐ VIP: ${item.title}` : item.title;
     const phone = contact.phoneNumbers?.[0]?.number || "";
-    const app = preferredCallApp(contact.id, interactions);
+    const app = isVip
+      ? vipPrefsMap[contact.id]?.defaultApp
+      : preferredCallApp(contact.id, interactions);
     const notificationId = await Notifications.scheduleNotificationAsync({
       content: {
         title,
         body: item.body,
         sound: true,
-        priority: Notifications.AndroidNotificationPriority.HIGH,
+        priority: isVip
+          ? Notifications.AndroidNotificationPriority.MAX
+          : Notifications.AndroidNotificationPriority.HIGH,
+        ...(isVip ? { categoryIdentifier: VIP_NOTIFICATION_CATEGORY } : {}),
         data: {
           type: item.kind,
           contactId: contact.id,
@@ -907,8 +1025,8 @@ export async function syncVipNotifications(params: {
   );
   await AsyncStorage.setItem(KEYS.VIP_REMINDER_IDS, JSON.stringify([]));
 
-  const vipIds = (params.vipContactIds ??
-    (params.importantContactId ? [params.importantContactId] : [])).slice(0, 2);
+  const vipIds = params.vipContactIds ??
+    (params.importantContactId ? [params.importantContactId] : []);
   const vipContacts = vipIds
     .map((id) => params.allContacts.find((contact) => contact.id === id))
     .filter((contact): contact is MyContact => Boolean(contact?.phoneNumbers?.[0]?.number));
@@ -917,17 +1035,21 @@ export async function syncVipNotifications(params: {
   const { status } = await Notifications.getPermissionsAsync();
   if (status !== "granted") return 0;
 
+  await registerVipNotificationCategory();
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync(VIP_REMINDER_CHANNEL_ID, {
       name: "VIP Call Notifications",
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     });
   }
 
-  const interactions = await getInteractions();
-  const mood = await getUserMood();
-  const history = await getNotificationHistory();
+  const [mood, history, vipPrefsMap] = await Promise.all([
+    getUserMood(),
+    getNotificationHistory(),
+    getVipPreferences(),
+  ]);
   const retainedHistory = history.filter(
     (record) =>
       record.type !== "vip-reminder" ||
@@ -937,33 +1059,46 @@ export async function syncVipNotifications(params: {
   const scheduledIds: string[] = [];
   const newRecords: NotificationRecord[] = [];
   const now = new Date();
-  const reminderHours = vipContacts.length > 1 ? [9, 17] : [9];
+  const HORIZON_DAYS = 14;
 
-  for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
-    for (let index = 0; index < vipContacts.length; index++) {
-      const contact = vipContacts[index];
+  for (let index = 0; index < vipContacts.length; index++) {
+    const contact = vipContacts[index];
+    const pref = vipPrefsMap[contact.id] ?? defaultVipPreference(index);
+    const stepDays = getCadenceDays(pref.cadence);
+    let scheduledForThisVip = 0;
+
+    for (let dayOffset = 0; dayOffset < HORIZON_DAYS && scheduledForThisVip < 4; dayOffset++) {
+      // Respect per-VIP cadence (daily, every 2d, every 3d, weekly)
+      if (stepDays > 1 && dayOffset % stepDays !== 0) continue;
+
       const scheduledFor = new Date(now);
       scheduledFor.setDate(now.getDate() + dayOffset);
-      scheduledFor.setHours(reminderHours[index], 0, 0, 0);
+      scheduledFor.setHours(pref.hour, pref.minute, 0, 0);
       if (scheduledFor.getTime() <= Date.now() + 60_000) continue;
 
-      const slot = reminderHours[index] < 12 ? "morning" : "afternoon";
+      const slot = pref.hour < 12 ? "morning" : pref.hour < 17 ? "afternoon" : "evening";
       const content = buildRealisticNotificationContent(contact, mood, slot, null);
       const phone = contact.phoneNumbers?.[0]?.number ?? "";
-      const app = preferredCallApp(contact.id, interactions);
+      // Only attach data.app if user explicitly saved "Always open in [App]";
+      // otherwise tapping the notification opens the VIP Reach-Out Sheet.
+      const defaultApp = pref.defaultApp;
       const title = `⭐ VIP: ${content.title}`;
+      const body = defaultApp
+        ? content.body
+        : `${content.body} Tap to choose Call, WhatsApp, or more.`;
       const notificationId = await Notifications.scheduleNotificationAsync({
         content: {
           title,
-          body: content.body,
+          body,
           sound: true,
           priority: Notifications.AndroidNotificationPriority.MAX,
+          categoryIdentifier: VIP_NOTIFICATION_CATEGORY,
           data: {
             type: "vip-reminder",
             contactId: contact.id,
             contactName: contact.name,
             contact: phone,
-            app,
+            app: defaultApp,
             vip: true,
           },
         },
@@ -974,6 +1109,7 @@ export async function syncVipNotifications(params: {
         },
       });
       scheduledIds.push(notificationId);
+      scheduledForThisVip++;
       newRecords.push({
         id: `vip-${scheduledFor.getTime()}-${contact.id}`,
         notificationId,
@@ -981,10 +1117,10 @@ export async function syncVipNotifications(params: {
         contactId: contact.id,
         contactName: contact.name,
         contactPhone: phone,
-        app,
+        app: defaultApp,
         vip: true,
         title,
-        body: content.body,
+        body,
         scheduledFor: scheduledFor.toISOString(),
         status: "pending",
         createdAt: new Date().toISOString(),
@@ -1127,6 +1263,7 @@ export async function syncAISpecialReminders(params: {
 
     const scheduledIds: string[] = [];
     const records: NotificationRecord[] = [];
+    const vipPrefsMap = await getVipPreferences();
     for (const r of plan) {
       const contact = contacts[r.i];
       const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(r.sendAtLocal);
@@ -1139,13 +1276,18 @@ export async function syncAISpecialReminders(params: {
 
       const phone = contact.phoneNumbers?.[0]?.number || "";
       const isVip = vipIds.includes(contact.id);
-      const app = preferredCallApp(contact.id, interactions);
+      const app = isVip
+        ? vipPrefsMap[contact.id]?.defaultApp
+        : preferredCallApp(contact.id, interactions);
       const notificationId = await Notifications.scheduleNotificationAsync({
         content: {
           title: isVip ? `⭐ VIP: ${r.title}` : r.title,
           body: r.body,
           sound: true,
-          priority: Notifications.AndroidNotificationPriority.HIGH,
+          priority: isVip
+            ? Notifications.AndroidNotificationPriority.MAX
+            : Notifications.AndroidNotificationPriority.HIGH,
+          ...(isVip ? { categoryIdentifier: VIP_NOTIFICATION_CATEGORY } : {}),
           data: {
             type: "ai-reminder",
             contactId: contact.id,

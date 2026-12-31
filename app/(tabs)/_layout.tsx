@@ -1,6 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
+import { BottomTabBar } from "@react-navigation/bottom-tabs";
 import { Tabs } from "expo-router";
 import { Platform, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AdMobBanner } from "../../components/AdMob";
 import { COLORS } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
 
@@ -8,33 +11,43 @@ import { useTheme } from "../../contexts/ThemeContext";
 // instead of a detached navigator that expo-router doesn't know about.
 export default function TabLayout() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, Platform.OS === "android" ? 8 : 18);
+
   return (
     <Tabs
+      tabBar={(props) => (
+        <View style={{ backgroundColor: colors.background }}>
+          <AdMobBanner />
+          <BottomTabBar {...props} />
+        </View>
+      )}
       screenOptions={{
         headerShown: false,
         tabBarShowLabel: true,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.subtext,
         tabBarLabelStyle: {
-          fontSize: 10.5,
+          fontSize: 11,
           fontWeight: "600",
-          marginBottom: Platform.OS === "android" ? 4 : 0,
+          letterSpacing: 0.1,
+          marginBottom: 2,
         },
         tabBarStyle: {
-          height: Platform.OS === "android" ? 64 : 80,
+          height: 58 + bottomInset,
           backgroundColor: colors.tabBar,
-          borderTopWidth: 1,
+          borderTopWidth: StyleSheet.hairlineWidth,
           borderTopColor: colors.tabBarBorder,
-          paddingBottom: Platform.OS === "android" ? 8 : 24,
+          paddingBottom: bottomInset,
           paddingTop: 6,
-          elevation: 12,
+          elevation: 8,
           shadowColor: "#091556",
           shadowOffset: { width: 0, height: -2 },
-          shadowOpacity: 0.1,
-          shadowRadius: 10,
+          shadowOpacity: 0.06,
+          shadowRadius: 8,
         },
         tabBarIconStyle: {
-          marginTop: 2,
+          marginTop: 1,
         },
       }}
     >
