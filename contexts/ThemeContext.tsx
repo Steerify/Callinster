@@ -6,12 +6,14 @@ type ThemeType = "light" | "dark";
 
 interface ThemeContextType {
   theme: ThemeType;
+  isDark: boolean;
   colors: ThemeColors;
   toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextType>({
   theme: "dark",
+  isDark: true,
   colors: DARK_COLORS,
   toggleTheme: () => {},
 });
@@ -48,7 +50,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
   const colors = theme === "light" ? LIGHT_COLORS : DARK_COLORS;
 
   return (
-    <ThemeContext.Provider value={{ theme, colors, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, isDark: theme === "dark", colors, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );

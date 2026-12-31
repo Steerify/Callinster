@@ -13,7 +13,7 @@ const SECURE_COMPACT_VAULT_KEY = "callinster.compact_vault_v1";
 const BACKUP_KEYS = [
   "favoriteContacts",
   "@callinster/vip_contact_ids",
-  "birthdayReminders",
+  "@callinster/birthday_reminders",
   "scheduledCalls",
   "avoidPrefixes",
   "avoidNamePrefixes",
@@ -21,9 +21,10 @@ const BACKUP_KEYS = [
   "@callinster/daily_reminders_enabled",
   "@callinster/holiday_reminders_enabled",
   "@callinster/ai_reminders_enabled",
-  "@callinster/notifications_per_day",
+  "@callinster/nudges_per_day",
+  "@callinster/vip_preferences",
+  "@callinster/interactions",
   "@callinster/user_mood",
-  "@callinster/user_insights",
   "@callinster/notification_history",
 ] as const;
 
@@ -79,7 +80,7 @@ export async function syncCompactVaultToSecureStore(): Promise<void> {
       "@callinster/daily_reminders_enabled",
       "@callinster/holiday_reminders_enabled",
       "@callinster/ai_reminders_enabled",
-      "@callinster/notifications_per_day",
+      "@callinster/nudges_per_day",
       "@callinster/user_mood",
     ];
     const pairs = await AsyncStorage.multiGet(compactKeys);

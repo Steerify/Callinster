@@ -1,47 +1,17 @@
-import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useTheme } from "../contexts/ThemeContext";
+import { IconButton } from "./ui";
 
-export const ThemeSwitch = () => {
-  const { theme, toggleTheme, colors } = useTheme();
-
+export const ThemeSwitch = ({ color }: { color?: string }) => {
+  const { isDark, toggleTheme } = useTheme();
   return (
-    <TouchableOpacity
+    <IconButton
+      icon={isDark ? "sunny-outline" : "moon-outline"}
+      color={color}
       onPress={toggleTheme}
-      style={[styles.container, { backgroundColor: colors.surfaceLight }]}
-    >
-      <View style={styles.iconContainer}>
-        <Ionicons
-          name={theme === "light" ? "sunny" : "moon"}
-          size={16}
-          color={theme === "light" ? "#F59E0B" : "#FDE047"}
-        />
-        <Text style={[styles.text, { color: colors.text }]}>
-          {theme === "light" ? "Light" : "Dark"}
-        </Text>
-      </View>
-    </TouchableOpacity>
+      accessibilityLabel={isDark ? "Switch to light mode" : "Switch to dark mode"}
+    />
   );
 };
-
-const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 99,
-    minWidth: 86,
-  },
-  iconContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  text: {
-    fontSize: 13,
-    fontWeight: "600",
-  },
-});
 
 export default ThemeSwitch;

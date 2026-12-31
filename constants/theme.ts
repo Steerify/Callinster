@@ -1,76 +1,107 @@
-// constants/theme.ts
-export const COLORS = {
-  heart: "#FF5E7E",
-  grey: "#a3a4a8ff",
-  white: "#ffffffff",
-  primary: "#091556",
-  secondary: "#7c3aed",
-  tertiary: "#1940bd",
-  gold: "#FFD700",
-};
+// Design tokens. Screens and components read colors from useTheme() and layout
+// values from here; avoid hardcoding colors or spacing in individual screens.
+import { Platform, StyleSheet, TextStyle } from "react-native";
 
 export const LIGHT_COLORS = {
-  primary: "#091556",
-  secondary: "#7c3aed",
-  accent: "#1940bd",
-  gold: "#FFD700",
-  background: "#f3f5fb",
-  surface: "#ffffff",
-  card: "#ffffff",
-  text: "#142454",
-  text2: "#142454",
-  textSecondary: "#4A5568",
-  border: "#E2E8F0",
-  input: "#ffffff",
-  placeholder: "#94A3B8",
-  buttonText: "#FFFFFF",
-  overlay: "rgba(9,15,44,0.55)",
-  error: "#EF4444",
-  success: "#10B981",
-  warning: "#F59E0B",
-  white: "#FFFFFF",
-  subtext: "#64748B",
-  surfaceLight: "#E8EEFF",
-  tintPrimary: "#EEF2FF",
-  tintSecondary: "#F5F0FF",
-  tintGold: "#FFFBEB",
-  green: "#00C89E",
-  tabBar: "#ffffff",
-  tabBarBorder: "#E2E8F0",
-  divider: "#EDF2F7",
-  avatarBg: "#E6EAF7",
-};
+  // Surfaces
+  background: "#F7F7F8",
+  surface: "#FFFFFF",
+  /** Inputs, pressed rows, icon and avatar backgrounds. */
+  fill: "#EFEFF1",
+  overlay: "rgba(13,13,15,0.45)",
 
-export const DARK_COLORS = {
-  primary: "#5B76FF",
-  secondary: "#A78BFA",
-  accent: "#60A5FA",
-  gold: "#FBBF24",
-  background: "#090E26",
-  surface: "#121A3B",
-  card: "#18224A",
-  text: "#F8FAFC",
-  text2: "#FFFFFF",
-  textSecondary: "#CBD5E1",
-  border: "#283464",
-  input: "#1C2754",
-  placeholder: "#64748B",
-  buttonText: "#FFFFFF",
-  overlay: "rgba(3,7,20,0.78)",
-  error: "#F87171",
-  success: "#34D399",
-  warning: "#FBBF24",
-  white: "#FFFFFF",
-  subtext: "#94A3B8",
-  surfaceLight: "#1E2958",
-  tintPrimary: "rgba(91,118,255,0.16)",
-  tintSecondary: "rgba(167,139,250,0.16)",
-  tintGold: "rgba(251,191,36,0.14)",
-  green: "#00C89E",
-  tabBar: "#0D1330",
-  tabBarBorder: "#232E5C",
-  divider: "#1E2958",
-  avatarBg: "#1E2958",
+  // Text
+  text: "#17171A",
+  textSecondary: "#5C5C66",
+  textTertiary: "#73737D",
+
+  // Lines
+  divider: "#E4E4E8",
+
+  // The one accent: primary action and active states only
+  primary: "#2F5BB7",
+  onPrimary: "#FFFFFF",
+  primaryTint: "rgba(47,91,183,0.10)",
+
+  // Status, used for small text, icons and dots
+  danger: "#C0362C",
+  success: "#2E7D4F",
+  warning: "#96650A",
+  /** Marks VIP contacts and the Pro plan. */
+  vip: "#96650A",
 };
 
 export type ThemeColors = typeof LIGHT_COLORS;
+
+export const DARK_COLORS: ThemeColors = {
+  background: "#0D0D0F",
+  surface: "#161618",
+  fill: "#1F1F23",
+  overlay: "rgba(0,0,0,0.65)",
+
+  text: "#F2F2F4",
+  textSecondary: "#A3A3AD",
+  textTertiary: "#85858F",
+
+  divider: "#2A2A2F",
+
+  primary: "#8AA9EE",
+  onPrimary: "#0D0D0F",
+  primaryTint: "rgba(138,169,238,0.14)",
+
+  danger: "#F0857C",
+  success: "#6FBF8E",
+  warning: "#DDAE55",
+  vip: "#DDAE55",
+};
+
+/** Colors for content placed on the Callinster artwork, which is dark in both themes. */
+export const ON_ART = {
+  text: "#FFFFFF",
+  textSecondary: "rgba(255,255,255,0.82)",
+  scrim: "rgba(10,12,32,0.38)",
+  fill: "rgba(255,255,255,0.16)",
+  button: "#FFFFFF",
+  buttonText: "#17171A",
+};
+
+/** Swipe action backgrounds. White labels sit on these in both themes. */
+export const SWIPE = {
+  skip: "#5C5C66",
+  save: "#2F5BB7",
+  remove: "#B3322A",
+  text: "#FFFFFF",
+};
+
+export const ARTWORK = {
+  hero: require("../assets/images/banners/banner-hero.png") as number,
+  seasonal: require("../assets/images/banners/banner-seasonal.png") as number,
+  motivation: require("../assets/images/banners/banner-motivation.png") as number,
+  pro: require("../assets/images/banners/banner-elite.png") as number,
+};
+
+export const SPACE = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24, xxxl: 32 };
+
+export const RADIUS = { sm: 8, md: 12, lg: 16, full: 999 };
+
+/** Minimum touch target: 48dp on Android, 44pt on iOS. */
+export const HIT = Platform.OS === "android" ? 48 : 44;
+
+export const HAIRLINE = StyleSheet.hairlineWidth;
+
+type TypeToken = Pick<TextStyle, "fontSize" | "lineHeight" | "fontWeight" | "letterSpacing">;
+
+/** Uses the platform font (SF Pro / Roboto). */
+export const TYPE = {
+  display: { fontSize: 28, lineHeight: 34, fontWeight: "600", letterSpacing: -0.4 },
+  title: { fontSize: 20, lineHeight: 26, fontWeight: "600", letterSpacing: -0.2 },
+  headline: { fontSize: 17, lineHeight: 22, fontWeight: "600" },
+  body: { fontSize: 15, lineHeight: 21, fontWeight: "400" },
+  bodyStrong: { fontSize: 15, lineHeight: 21, fontWeight: "500" },
+  label: { fontSize: 13, lineHeight: 18, fontWeight: "500" },
+  footnote: { fontSize: 13, lineHeight: 18, fontWeight: "400" },
+  caption: { fontSize: 12, lineHeight: 16, fontWeight: "400" },
+} satisfies Record<string, TypeToken>;
+
+/** Keeps digits aligned in counts, prices, times and phone numbers. */
+export const NUMERIC: TextStyle = { fontVariant: ["tabular-nums"] };

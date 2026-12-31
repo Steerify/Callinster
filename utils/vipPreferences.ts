@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { ThemeColors } from "../constants/theme";
 import { Interaction } from "./userInsights";
 
 const VIP_PREFS_KEY = "@callinster/vip_preferences";
@@ -18,8 +19,8 @@ export const DEFAULT_VIP_HOURS = [9, 11, 14, 17, 19];
 
 export const CADENCE_OPTIONS: { id: VipCadence; label: string; shortLabel: string; days: number }[] = [
   { id: "daily", label: "Daily", shortLabel: "Daily", days: 1 },
-  { id: "every2days", label: "Every 2 days", shortLabel: "2d", days: 2 },
-  { id: "every3days", label: "Every 3 days", shortLabel: "3d", days: 3 },
+  { id: "every2days", label: "Every 2 days", shortLabel: "2 days", days: 2 },
+  { id: "every3days", label: "Every 3 days", shortLabel: "3 days", days: 3 },
   { id: "weekly", label: "Weekly", shortLabel: "Weekly", days: 7 },
 ];
 
@@ -55,9 +56,9 @@ export function formatVipCadenceLabel(pref: VipPreference): string {
     pref.cadence === "daily"
       ? "Daily"
       : pref.cadence === "every2days"
-        ? "Every 2d"
+        ? "Every 2 days"
         : pref.cadence === "every3days"
-          ? "Every 3d"
+          ? "Every 3 days"
           : "Weekly";
   return `${short} · ${formatVipTime(pref.hour, pref.minute)}`;
 }
@@ -127,11 +128,17 @@ export type ContactWarmth = {
   reachedThisMonth: number;
   label: string;
   shortLabel: string;
-  color: string;
   status: "warm" | "due" | "overdue" | "new";
   mostUsedAppId: string | null;
   lastUsedAppId: string | null;
 };
+
+export function warmthColor(status: ContactWarmth["status"], colors: ThemeColors): string {
+  if (status === "warm") return colors.success;
+  if (status === "due") return colors.warning;
+  if (status === "overdue") return colors.danger;
+  return colors.textTertiary;
+}
 
 export function getContactWarmth(
   contactId: string,
@@ -168,9 +175,8 @@ export function getContactWarmth(
     return {
       lastDaysAgo: null,
       reachedThisMonth: 0,
-      label: "No reach-out logged yet",
+      label: "No calls logged yet",
       shortLabel: "New",
-      color: "#F59E0B",
       status: "new",
       mostUsedAppId: null,
       lastUsedAppId: null,
@@ -182,7 +188,7 @@ export function getContactWarmth(
       ? "Reached today"
       : lastDaysAgo === 1
         ? "Last reached yesterday"
-        : `Last reached ${lastDaysAgo}d ago`;
+        : `Last reached ${lastDaysAgo} days ago`;
   const shortLabel = lastDaysAgo === 0 ? "Today" : `${lastDaysAgo}d`;
 
   if (lastDaysAgo <= Math.max(1, cadenceDays)) {
@@ -191,7 +197,6 @@ export function getContactWarmth(
       reachedThisMonth,
       label,
       shortLabel,
-      color: "#10B981",
       status: "warm",
       mostUsedAppId,
       lastUsedAppId,
@@ -203,7 +208,6 @@ export function getContactWarmth(
       reachedThisMonth,
       label,
       shortLabel,
-      color: "#F59E0B",
       status: "due",
       mostUsedAppId,
       lastUsedAppId,
@@ -214,7 +218,6 @@ export function getContactWarmth(
     reachedThisMonth,
     label,
     shortLabel,
-    color: "#F43F5E",
     status: "overdue",
     mostUsedAppId,
     lastUsedAppId,

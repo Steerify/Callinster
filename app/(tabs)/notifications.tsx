@@ -1,30 +1,21 @@
-import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useMemo, useState } from "react";
-import {
-  RefreshControl,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { RefreshControl, StyleSheet, View } from "react-native";
 import {
   FlatList as GestureFlatList,
   ScrollView as GestureScrollView,
 } from "react-native-gesture-handler";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Contact from "../../components/Contact";
-import SubscriptionModal from "../../components/SubscriptionModal";
+import { Avatar, Button, EmptyState, Header, ListRow, Section } from "../../components/ui";
 import VipReachOutSheet, { ReachOutTarget } from "../../components/VipReachOutSheet";
-import { COLORS } from "../../constants/theme";
-import { useSubscription } from "../../contexts/SubscriptionContext";
+import { RADIUS, SPACE, SWIPE } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
 import { MyContact, WeeklyPreferences } from "../../types/callinster";
 import {
   getImportantContactIds,
   getVipContacts,
-  MAX_BASIC_VIP_CONTACTS,
   setVipContacts,
 } from "../../utils/contactRotation";
 import { notifyNotificationSettingsChanged } from "../../utils/notificationEngine";
@@ -36,6 +27,7 @@ import {
   getContactWarmth,
   getVipPreferences,
   VipPreferenceMap,
+  warmthColor,
 } from "../../utils/vipPreferences";
 
 const WEEKLY_PREFERENCES_DEFAULT: WeeklyPreferences = {
@@ -48,6 +40,13 @@ const WEEKLY_PREFERENCES_DEFAULT: WeeklyPreferences = {
   sunday: { calls: true, messages: true },
 };
 
+/** Short enough to share a line with the VIP's reminder schedule. */
+function warmthText(daysAgo: number | null): string {
+  if (daysAgo === null) return "New";
+  if (daysAgo === 0) return "Today";
+  return daysAgo === 1 ? "Yesterday" : `${daysAgo} days ago`;
+}
+
 export default function Notifications() {
   const [favorites, setFavorites] = useState<MyContact[]>([]);
   const [importantIds, setImportantIds] = useState<string[]>([]);
@@ -58,14 +57,8 @@ export default function Notifications() {
     WEEKLY_PREFERENCES_DEFAULT
   );
   const [refreshing, setRefreshing] = useState(false);
-  const { tier, canUseFavorites } = useSubscription();
-  const [showPlanDetails, setShowPlanDetails] = useState(false);
   const [reachOutTarget, setReachOutTarget] = useState<ReachOutTarget | null>(null);
-  const { colors, isDark } = useTheme();
-
-  const isElite = canUseFavorites || tier === "elite";
-  const isPremium = tier === "premium";
-  const goldAccent = isDark ? "#FBBF24" : "#D97706";
+  const { colors } = useTheme();
 
   const loadFavorites = useCallback(async () => {
     try {
@@ -153,7 +146,7 @@ export default function Notifications() {
           contact: c,
           isVip: true,
           days: w.lastDaysAgo ?? 999,
-          label: w.lastDaysAgo === null ? "Waiting for your first check-in" : `${w.lastDaysAgo} days since last check-in`,
+          label: w.lastDaysAgo === null ? "No calls logged yet" : `Last spoke ${w.lastDaysAgo} days ago`,
         });
       }
     }
@@ -164,7 +157,7 @@ export default function Notifications() {
           contact: c,
           isVip: false,
           days: w.lastDaysAgo ?? 999,
-          label: `${w.lastDaysAgo} days since you last connected`,
+          label: `Last spoke ${w.lastDaysAgo} days ago`,
         });
       }
     }
@@ -175,284 +168,134 @@ export default function Notifications() {
   }, [vipContacts, favorites, importantIds, vipPrefs, interactions]);
 
   const nonVipFavorites = favorites.filter((c) => !importantIds.includes(c.id));
-  const totalSavedCount = isElite
-    ? vipContacts.length + nonVipFavorites.length
-    : vipContacts.length;
-
-  const renderSpotlight = () => {
-    if (!spotlight) return null;
-    const first = (spotlight.contact.name || "").trim().split(/\s+/)[0];
-    return (
-      <TouchableOpacity
-        activeOpacity={0.86}
-        onPress={() => openReachOut(spotlight.contact, spotlight.isVip)}
-        style={[
-          nStyles.spotlightCard,
-          {
-            backgroundColor: spotlight.isVip ? colors.tintGold : `${COLORS.heart}12`,
-            borderColor: spotlight.isVip ? `${goldAccent}55` : `${COLORS.heart}40`,
-          },
-        ]}
-      >
-        <View
-          style={[
-            nStyles.spotlightIcon,
-            { backgroundColor: spotlight.isVip ? goldAccent : COLORS.heart },
-          ]}
-        >
-          <Ionicons
-            name={spotlight.isVip ? "star" : "heart"}
-            size={16}
-            color="#FFFFFF"
-          />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: colors.text, fontWeight: "800", fontSize: 13.5 }} numberOfLines={1}>
-            Reconnect with {first}
-          </Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 1 }} numberOfLines={1}>
-            {spotlight.label}
-          </Text>
-        </View>
-        <View
-          style={[
-            nStyles.spotlightCta,
-            { backgroundColor: spotlight.isVip ? goldAccent : COLORS.heart },
-          ]}
-        >
-          <Text style={{ color: "#FFFFFF", fontSize: 11.5, fontWeight: "800" }}>Reach out</Text>
-        </View>
-      </TouchableOpacity>
-    );
-  };
-
-  const renderVipCard = (contact: MyContact, idx: number) => {
-    const pref = vipPrefs[contact.id] ?? defaultVipPreference(idx);
-    const warmth = getContactWarmth(contact.id, interactions, getCadenceDays(pref.cadence));
-    return (
-      <Contact
-        key={contact.id}
-        contact={contact}
-        showHeart={false}
-        isImportant
-        swipeRightLabel="Remove"
-        swipeRightIcon="close-circle-outline"
-        swipeRightColor="#DC2626"
-        warmthLabel={warmth.lastDaysAgo === null ? "New" : warmth.label}
-        warmthColor={warmth.color}
-        cadenceLabel={formatVipCadenceLabel(pref)}
-        onReachOut={(c) => openReachOut(c, true)}
-        onToggleImportant={handleToggleImportant}
-        onDelete={() => handleToggleImportant(contact)}
-        weeklyPreferences={weeklyPrefs}
-      />
-    );
-  };
+  const isEmpty = favorites.length === 0 && vipContacts.length === 0;
+  const refreshControl = (
+    <RefreshControl
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+      colors={[colors.primary]}
+      progressBackgroundColor={colors.surface}
+      tintColor={colors.textSecondary}
+    />
+  );
 
   return (
-    <SafeAreaView
-      edges={["top"]}
-      style={[nStyles.screen, { backgroundColor: colors.background }]}
-    >
-      <View style={[nStyles.header, { borderBottomColor: colors.divider }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={[nStyles.headerTitle, { color: colors.text }]}>
-            Favorites
-          </Text>
-          <Text style={[nStyles.headerSub, { color: colors.subtext }]}>
-            Your VIPs & closest circle
-          </Text>
-        </View>
-        {totalSavedCount > 0 && (
-          <View
-            style={[
-              nStyles.countPill,
-              { backgroundColor: `${COLORS.heart}18` },
-            ]}
-          >
-            <Text style={{ color: COLORS.heart, fontWeight: "700", fontSize: 12 }}>
-              {totalSavedCount}
-            </Text>
-          </View>
-        )}
-      </View>
+    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.background }]}>
+      <Header
+        title="Favorites"
+        subtitle={
+          isEmpty
+            ? undefined
+            : `${vipContacts.length} ${vipContacts.length === 1 ? "VIP" : "VIPs"}, ${nonVipFavorites.length} ${nonVipFavorites.length === 1 ? "favorite" : "favorites"}`
+        }
+      />
 
-      {!isElite ? (
-        <GestureScrollView
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 96 }}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              colors={[colors.primary, colors.secondary]}
-            />
-          }
-        >
-          {renderSpotlight()}
-          <View style={nStyles.sectionRow}>
-            <Ionicons name="star" size={14} color={COLORS.gold} />
-            <Text style={[nStyles.sectionLabel, { color: colors.text }]}>
-              VIP Contacts
-            </Text>
-          </View>
-          <Text style={[nStyles.vipPlanNote, { color: colors.subtext }]}>
-            {tier === "basic"
-              ? `Pin up to ${MAX_BASIC_VIP_CONTACTS} VIPs on your current plan. Tap the plane icon to reach out or change cadence.`
-              : "Your pinned VIP contacts stay one tap away."}
-          </Text>
-
-          {vipContacts.length > 0 ? (
-            vipContacts.map((contact, idx) => renderVipCard(contact, idx))
-          ) : (
-            <View
-              style={[
-                nStyles.emptyVipBox,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              <View style={[nStyles.emptyVipIcon, { backgroundColor: colors.tintGold }]}>
-                <Ionicons name="star-outline" size={20} color="#D97706" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontWeight: "700", fontSize: 13.5 }}>
-                  No VIP contacts yet
-                </Text>
-                <Text style={{ color: colors.subtext, fontSize: 12.5, marginTop: 2, lineHeight: 17 }}>
-                  Tap the star on any contact in Home to pin them here.
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {/* Calm, minimalist Favorites plan card */}
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => setShowPlanDetails(true)}
-            style={[
-              nStyles.minimalUpsell,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <View
-              style={[
-                nStyles.upsellIconWrap,
-                { backgroundColor: isPremium ? colors.tintSecondary : `${COLORS.heart}16` },
-              ]}
-            >
-              <Ionicons
-                name={isPremium ? "trophy-outline" : "heart-outline"}
-                size={20}
-                color={isPremium ? colors.secondary : COLORS.heart}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.text, fontWeight: "700", fontSize: 14.5 }}>
-                {isPremium ? "Unlock Favorites with Elite" : "Want a separate Favorites list?"}
-              </Text>
-              <Text style={{ color: colors.subtext, fontSize: 12.5, marginTop: 2, lineHeight: 17 }}>
-                Save close friends separately from VIPs and enjoy an ad-free app.
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={colors.subtext} />
-          </TouchableOpacity>
-        </GestureScrollView>
-      ) : favorites.length === 0 && vipContacts.length === 0 ? (
-        <GestureScrollView
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: 96 }}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              colors={[colors.primary, colors.secondary]}
-            />
-          }
-        >
-          <View style={nStyles.emptyState}>
-            <View
-              style={[
-                nStyles.emptyIconWrap,
-                { backgroundColor: `${COLORS.heart}14` },
-              ]}
-            >
-              <Ionicons name="heart-outline" size={38} color={COLORS.heart} />
-            </View>
-            <Text style={[nStyles.emptyTitle, { color: colors.text }]}>
-              Your circle starts here
-            </Text>
-            <Text style={[nStyles.emptySubtitle, { color: colors.subtext }]}>
-              Star contacts for VIPs or swipe left in Home to save Favorites — always one tap away.
-            </Text>
-            <Text style={{ color: colors.placeholder, fontSize: 12, marginTop: 14 }}>
-              Pull down to refresh
-            </Text>
-          </View>
+      {isEmpty ? (
+        <GestureScrollView contentContainerStyle={styles.empty} refreshControl={refreshControl}>
+          <EmptyState
+            icon="heart-outline"
+            title="No favorites yet"
+            message="On Home, swipe a contact left to add a favorite, or tap the star to make them a VIP."
+          />
         </GestureScrollView>
       ) : (
         <GestureFlatList
           data={nonVipFavorites}
           keyExtractor={(item) => item.id}
-          style={{ paddingHorizontal: 16 }}
-          contentContainerStyle={{ paddingTop: 12, paddingBottom: 96 }}
+          contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
+          refreshControl={refreshControl}
           ListHeaderComponent={
-            <View style={{ marginBottom: 4 }}>
-              {renderSpotlight()}
-              {vipContacts.length > 0 ? (
-                <>
-                  <View style={nStyles.sectionRow}>
-                    <Ionicons name="star" size={14} color={COLORS.gold} />
-                    <Text style={[nStyles.sectionLabel, { color: colors.text }]}>VIP</Text>
-                  </View>
-                  {vipContacts.map((contact, idx) => renderVipCard(contact, idx))}
-                  {nonVipFavorites.length > 0 && (
-                    <View style={[nStyles.sectionRow, { marginTop: 12 }]}>
-                      <Ionicons name="heart" size={14} color={COLORS.heart} />
-                      <Text style={[nStyles.sectionLabel, { color: colors.text }]}>
-                        Favorites
-                      </Text>
-                    </View>
-                  )}
-                </>
-              ) : nonVipFavorites.length > 0 ? (
-                <View style={nStyles.sectionRow}>
-                  <Ionicons name="heart" size={14} color={COLORS.heart} />
-                  <Text style={[nStyles.sectionLabel, { color: colors.text }]}>
-                    Favorites
-                  </Text>
-                </View>
+            <>
+              {spotlight ? (
+                <Section title="Call next">
+                  <ListRow
+                    last
+                    leading={
+                      <View style={styles.spotlightAvatar}>
+                        <Avatar name={spotlight.contact.name} size={44} />
+                      </View>
+                    }
+                    title={spotlight.contact.name}
+                    subtitle={spotlight.label}
+                    trailing={
+                      <Button
+                        compact
+                        label="Reach out"
+                        accessibilityLabel={`Reach out to ${spotlight.contact.name}`}
+                        onPress={() => openReachOut(spotlight.contact, spotlight.isVip)}
+                      />
+                    }
+                  />
+                </Section>
               ) : null}
-            </View>
+
+              {vipContacts.length > 0 ? (
+                <Section title="VIPs">
+                  {vipContacts.map((contact, idx) => {
+                    const pref = vipPrefs[contact.id] ?? defaultVipPreference(idx);
+                    const warmth = getContactWarmth(
+                      contact.id,
+                      interactions,
+                      getCadenceDays(pref.cadence)
+                    );
+                    return (
+                      <Contact
+                        key={contact.id}
+                        contact={contact}
+                        showHeart={false}
+                        isImportant
+                        swipeRightLabel="Remove"
+                        swipeRightIcon="close-circle-outline"
+                        swipeRightColor={SWIPE.remove}
+                        warmthLabel={warmthText(warmth.lastDaysAgo)}
+                        warmthColor={
+                          warmth.status === "overdue"
+                            ? warmthColor(warmth.status, colors)
+                            : undefined
+                        }
+                        cadenceLabel={formatVipCadenceLabel(pref)}
+                        onReachOut={(c) => openReachOut(c, true)}
+                        onToggleImportant={handleToggleImportant}
+                        onDelete={() => handleToggleImportant(contact)}
+                        weeklyPreferences={weeklyPrefs}
+                        last={idx === vipContacts.length - 1}
+                      />
+                    );
+                  })}
+                </Section>
+              ) : null}
+
+              {nonVipFavorites.length > 0 ? (
+                <Section title="Favorites" plain style={styles.favoritesTitle} />
+              ) : null}
+            </>
           }
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             const warmth = getContactWarmth(item.id, interactions, 7);
+            const last = index === nonVipFavorites.length - 1;
             return (
-              <Contact
-                contact={item}
-                showHeart={false}
-                isImportant={importantIds.includes(item.id)}
-                swipeRightLabel="Remove"
-                swipeRightIcon="close-circle-outline"
-                swipeRightColor="#DC2626"
-                warmthLabel={warmth.lastDaysAgo === null ? "New" : warmth.label}
-                warmthColor={warmth.color}
-                onReachOut={(c) => openReachOut(c, false)}
-                onToggleImportant={handleToggleImportant}
-                onDelete={() => handleRemoveFavorite(item.id)}
-                weeklyPreferences={weeklyPrefs}
-              />
+              <View style={[styles.cell, index === 0 && styles.firstCell, last && styles.lastCell]}>
+                <Contact
+                  contact={item}
+                  showHeart={false}
+                  isImportant={importantIds.includes(item.id)}
+                  swipeRightLabel="Remove"
+                  swipeRightIcon="close-circle-outline"
+                  swipeRightColor={SWIPE.remove}
+                  warmthLabel={warmthText(warmth.lastDaysAgo)}
+                  warmthColor={
+                    warmth.status === "overdue" ? warmthColor(warmth.status, colors) : undefined
+                  }
+                  onReachOut={(c) => openReachOut(c, false)}
+                  onToggleImportant={handleToggleImportant}
+                  onDelete={() => handleRemoveFavorite(item.id)}
+                  weeklyPreferences={weeklyPrefs}
+                  last={last}
+                />
+              </View>
             );
           }}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              colors={[colors.primary]}
-            />
-          }
         />
       )}
 
@@ -466,104 +309,18 @@ export default function Notifications() {
           setTimeout(() => void loadFavorites(), 180);
         }}
       />
-
-      <SubscriptionModal
-        visible={showPlanDetails}
-        onClose={() => setShowPlanDetails(false)}
-      />
     </SafeAreaView>
   );
 }
 
-const nStyles = StyleSheet.create({
+const styles = StyleSheet.create({
   screen: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerTitle: { fontSize: 22, fontWeight: "800", letterSpacing: -0.3 },
-  headerSub: { fontSize: 12.5, marginTop: 1 },
-  countPill: { paddingHorizontal: 11, paddingVertical: 4, borderRadius: 99 },
-  spotlightCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    padding: 12,
-    borderRadius: 16,
-    borderWidth: 1,
-    marginBottom: 12,
-  },
-  spotlightIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  spotlightCta: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 10,
-  },
-  sectionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 6,
-    marginLeft: 2,
-  },
-  sectionLabel: { fontSize: 12.5, fontWeight: "700", letterSpacing: 0.4, textTransform: "uppercase" },
-  vipPlanNote: { fontSize: 12.5, marginBottom: 10, lineHeight: 17, marginLeft: 2 },
-  emptyVipBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    marginBottom: 12,
-  },
-  emptyVipIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  minimalUpsell: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    marginTop: 8,
-  },
-  upsellIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emptyState: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 40,
-  },
-  emptyIconWrap: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 16,
-  },
-  emptyTitle: { fontSize: 18, fontWeight: "800", marginBottom: 6, letterSpacing: -0.2 },
-  emptySubtitle: { fontSize: 13.5, textAlign: "center", lineHeight: 20 },
+  empty: { flexGrow: 1, justifyContent: "center", paddingHorizontal: SPACE.lg },
+  list: { paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm, paddingBottom: SPACE.xxxl },
+  spotlightAvatar: { marginRight: SPACE.md },
+  favoritesTitle: { marginBottom: 0 },
+  // Rows are virtualized, so the group's corners are drawn by its first and last cells.
+  cell: { overflow: "hidden" },
+  firstCell: { borderTopLeftRadius: RADIUS.md, borderTopRightRadius: RADIUS.md },
+  lastCell: { borderBottomLeftRadius: RADIUS.md, borderBottomRightRadius: RADIUS.md },
 });

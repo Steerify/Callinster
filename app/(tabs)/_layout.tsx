@@ -1,23 +1,34 @@
 import { Ionicons } from "@expo/vector-icons";
 import { BottomTabBar } from "@react-navigation/bottom-tabs";
 import { Tabs } from "expo-router";
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AdMobBanner } from "../../components/AdMob";
-import { COLORS } from "../../constants/theme";
+import { HAIRLINE, SPACE } from "../../constants/theme";
 import { useTheme } from "../../contexts/ThemeContext";
+
+const TABS: {
+  name: string;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  activeIcon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { name: "index", label: "Home", icon: "home-outline", activeIcon: "home" },
+  { name: "notifications", label: "Favorites", icon: "heart-outline", activeIcon: "heart" },
+  { name: "profile", label: "Profile", icon: "person-outline", activeIcon: "person" },
+];
 
 // Use expo-router's <Tabs> so the screens are real routes (/(tabs), /(tabs)/profile, …)
 // instead of a detached navigator that expo-router doesn't know about.
 export default function TabLayout() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const bottomInset = Math.max(insets.bottom, Platform.OS === "android" ? 8 : 18);
+  const bottomInset = Math.max(insets.bottom, Platform.OS === "android" ? SPACE.sm : SPACE.lg);
 
   return (
     <Tabs
       tabBar={(props) => (
-        <View style={{ backgroundColor: colors.background }}>
+        <View style={{ backgroundColor: colors.surface }}>
           <AdMobBanner />
           <BottomTabBar {...props} />
         </View>
@@ -26,102 +37,32 @@ export default function TabLayout() {
         headerShown: false,
         tabBarShowLabel: true,
         tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.subtext,
-        tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: "600",
-          letterSpacing: 0.1,
-          marginBottom: 2,
-        },
+        tabBarInactiveTintColor: colors.textSecondary,
+        tabBarLabelStyle: { fontSize: 11, fontWeight: "500" },
         tabBarStyle: {
-          height: 58 + bottomInset,
-          backgroundColor: colors.tabBar,
-          borderTopWidth: StyleSheet.hairlineWidth,
-          borderTopColor: colors.tabBarBorder,
+          height: 54 + bottomInset,
+          backgroundColor: colors.surface,
+          borderTopWidth: HAIRLINE,
+          borderTopColor: colors.divider,
           paddingBottom: bottomInset,
-          paddingTop: 6,
-          elevation: 8,
-          shadowColor: "#091556",
-          shadowOffset: { width: 0, height: -2 },
-          shadowOpacity: 0.06,
-          shadowRadius: 8,
-        },
-        tabBarIconStyle: {
-          marginTop: 1,
+          paddingTop: SPACE.xs,
+          elevation: 0,
+          shadowOpacity: 0,
         },
       }}
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          tabBarLabel: "Home",
-          tabBarIcon: ({ color, focused }) => (
-            <View
-              style={[
-                styles.iconWrap,
-                focused && { backgroundColor: colors.tintPrimary },
-              ]}
-            >
-              <Ionicons
-                name={focused ? "home" : "home-outline"}
-                size={21}
-                color={color}
-              />
-            </View>
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="notifications"
-        options={{
-          tabBarLabel: "Favorites",
-          tabBarIcon: ({ focused }) => (
-            <View
-              style={[styles.iconWrap, focused && styles.iconWrapHeart]}
-            >
-              <Ionicons
-                name={focused ? "heart" : "heart-outline"}
-                size={21}
-                color={focused ? COLORS.heart : colors.subtext}
-              />
-            </View>
-          ),
-          tabBarActiveTintColor: COLORS.heart,
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          tabBarLabel: "Profile",
-          tabBarIcon: ({ color, focused }) => (
-            <View
-              style={[
-                styles.iconWrap,
-                focused && { backgroundColor: colors.tintPrimary },
-              ]}
-            >
-              <Ionicons
-                name={focused ? "person" : "person-outline"}
-                size={21}
-                color={color}
-              />
-            </View>
-          ),
-        }}
-      />
+      {TABS.map((tab) => (
+        <Tabs.Screen
+          key={tab.name}
+          name={tab.name}
+          options={{
+            tabBarLabel: tab.label,
+            tabBarIcon: ({ color, focused }) => (
+              <Ionicons name={focused ? tab.activeIcon : tab.icon} size={22} color={color} />
+            ),
+          }}
+        />
+      ))}
     </Tabs>
   );
 }
-
-const styles = StyleSheet.create({
-  iconWrap: {
-    width: 38,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-  },
-  iconWrapHeart: {
-    backgroundColor: "rgba(255,94,126,0.14)",
-  },
-});

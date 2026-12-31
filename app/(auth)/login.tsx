@@ -1,5 +1,5 @@
 import { useSSO } from "@clerk/clerk-expo";
-import { FontAwesome5, Ionicons } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState } from "react";
@@ -7,12 +7,13 @@ import {
   ActivityIndicator,
   Animated,
   ImageBackground,
+  Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { HIT, ON_ART, RADIUS, SPACE, TYPE } from "../../constants/theme";
 import { useDialog } from "../../contexts/DialogContext";
 
 // Required by Clerk's useSSO so the OAuth browser session can hand control back to the app.
@@ -22,13 +23,10 @@ const backgroundImage = require("../../assets/images/CallinsterBg.png");
 
 const phrases = [
   "5 people to call each day.",
-  "Stay close without the overwhelm.",
-  "Small check-ins build lasting bonds.",
-  "Never lose touch with who matters.",
-  "Gentle reminders, zero guilt.",
-  "Your inner circle, always top of mind.",
-  "A quick hello means more than you think.",
-  "Keep friendships warm, effortlessly.",
+  "Stay close to the people who matter.",
+  "Never lose track of an old friend.",
+  "Reminders, without the guilt.",
+  "A quick hello goes a long way.",
 ];
 
 export default function Login() {
@@ -105,7 +103,7 @@ export default function Login() {
       if (signUp?.status === "missing_requirements") {
         const missing = [...(signUp.missingFields ?? []), ...(signUp.unverifiedFields ?? [])];
         showDialog({
-          title: "Sign-Up Incomplete",
+          title: "Sign-up incomplete",
           message:
             `Your account needs: ${missing.join(", ") || "additional details"}. ` +
             "Turn these off as required fields in the Clerk dashboard, or contact support.",
@@ -115,7 +113,7 @@ export default function Login() {
       }
 
       showDialog({
-        title: "Sign-In Not Completed",
+        title: "Sign-in not completed",
         message: "Google sign-in did not finish. Please try again.",
         tone: "warning",
       });
@@ -125,10 +123,10 @@ export default function Login() {
       const clerkMessage =
         error?.errors?.[0]?.longMessage || error?.errors?.[0]?.message || error?.message;
       showDialog({
-        title: "Sign-In Unavailable",
+        title: "Couldn't sign in",
         message: clerkMessage
-          ? `Could not complete Google Sign-In:\n${clerkMessage}`
-          : "Could not complete Google Sign-In. Please check your connection and try again.",
+          ? `${clerkMessage}`
+          : "Check your connection and try again.",
         tone: "error",
       });
     } finally {
@@ -145,157 +143,65 @@ export default function Login() {
       <View style={styles.overlay} />
 
       <View
-        style={[
-          styles.loginSection,
-          { paddingBottom: Math.max(insets.bottom, 20) + 18 },
-        ]}
+        style={[styles.panel, { paddingBottom: Math.max(insets.bottom, SPACE.lg) + SPACE.sm }]}
       >
-        <View style={styles.featurePills}>
-          {[
-            { icon: "people-outline" as const, label: "5 a Day" },
-            { icon: "notifications-outline" as const, label: "Smart Reminders" },
-            { icon: "shield-checkmark-outline" as const, label: "Private" },
-          ].map((pill) => (
-            <View key={pill.label} style={styles.featurePill}>
-              <Ionicons name={pill.icon} size={12.5} color="rgba(226,232,240,0.9)" />
-              <Text style={styles.featurePillText}>{pill.label}</Text>
-            </View>
-          ))}
-        </View>
+        <Animated.Text
+          style={[
+            TYPE.headline,
+            styles.phrase,
+            { transform: [{ translateX: slideAnim }], opacity: fadeAnim },
+          ]}
+        >
+          {displayedText}
+          <Text style={styles.cursor}>|</Text>
+        </Animated.Text>
 
-        <View style={styles.glassPanel}>
-          <Animated.Text
-            style={[
-              styles.appName,
-              {
-                transform: [{ translateX: slideAnim }],
-                opacity: fadeAnim,
-              },
-            ]}
-          >
-            {displayedText}
-            <Text style={styles.cursor}>|</Text>
-          </Animated.Text>
-
-          <TouchableOpacity
-            style={[styles.googleButton, signingIn && { opacity: 0.75 }]}
-            onPress={handleGoogleSignIn}
-            disabled={signingIn}
-            activeOpacity={0.85}
-          >
-            {signingIn ? (
-              <ActivityIndicator color="#091556" style={{ marginRight: 10 }} />
-            ) : (
-              <FontAwesome5
-                name="google"
-                size={17}
-                color="#1877F3"
-                style={{ marginRight: 10 }}
-              />
-            )}
-            <Text style={styles.googleButtonText}>
-              {signingIn ? "Signing in..." : "Continue with Google"}
-            </Text>
-          </TouchableOpacity>
-
-          <Text style={styles.termsText}>
-            By continuing, you agree to our Terms and Privacy Policy
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: signingIn, busy: signingIn }}
+          style={({ pressed }) => [
+            styles.googleButton,
+            (pressed || signingIn) && { opacity: 0.8 },
+          ]}
+          onPress={handleGoogleSignIn}
+          disabled={signingIn}
+        >
+          {signingIn ? (
+            <ActivityIndicator color={ON_ART.buttonText} />
+          ) : (
+            <Ionicons name="logo-google" size={20} color={ON_ART.buttonText} />
+          )}
+          <Text style={[TYPE.bodyStrong, { color: ON_ART.buttonText }]}>
+            {signingIn ? "Signing in…" : "Continue with Google"}
           </Text>
-        </View>
+        </Pressable>
+
+        <Text style={[TYPE.caption, styles.terms]}>
+          By continuing, you agree to our Terms and Privacy Policy.
+        </Text>
       </View>
     </ImageBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
+  container: { flex: 1, justifyContent: "flex-end" },
+  // Same tint as before, so the artwork and logo keep their look.
   overlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "rgba(9,14,38,0.28)",
   },
-  loginSection: {
-    flex: 1,
-    width: "100%",
-    paddingHorizontal: 20,
-    alignItems: "center",
-    justifyContent: "flex-end",
-  },
-  featurePills: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
-    gap: 8,
-    marginBottom: 14,
-  },
-  featurePill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 99,
-    backgroundColor: "rgba(9,14,38,0.48)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.22)",
-  },
-  featurePillText: {
-    color: "rgba(248,250,252,0.92)",
-    fontSize: 11.5,
-    fontWeight: "600",
-    letterSpacing: 0.1,
-  },
-  glassPanel: {
-    width: "100%",
-    backgroundColor: "rgba(9,14,38,0.62)",
-    borderRadius: 24,
-    paddingHorizontal: 20,
-    paddingVertical: 22,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.18)",
-    alignItems: "center",
-  },
-  appName: {
-    fontSize: 15.5,
-    fontWeight: "500",
-    fontFamily: "JetBrainsMono-Medium",
-    color: "#F8FAFC",
-    letterSpacing: 0.2,
-    textAlign: "center",
-    marginBottom: 20,
-    minHeight: 46,
-    lineHeight: 23,
-  },
-  cursor: {
-    color: "#c090f1",
-    fontWeight: "200",
-  },
+  panel: { width: "100%", paddingHorizontal: SPACE.xl, gap: SPACE.lg },
+  phrase: { color: ON_ART.text, textAlign: "center", minHeight: 48 },
+  cursor: { color: ON_ART.textSecondary, fontWeight: "300" },
   googleButton: {
+    minHeight: HIT + 4,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#ffffff",
-    paddingVertical: 15,
-    paddingHorizontal: 24,
-    borderRadius: 14,
-    marginBottom: 14,
-    width: "100%",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 14,
-    elevation: 5,
+    gap: SPACE.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: ON_ART.button,
   },
-  googleButtonText: {
-    fontSize: 15.5,
-    fontWeight: "700",
-    color: "#091556",
-    letterSpacing: 0.2,
-  },
-  termsText: {
-    textAlign: "center",
-    fontSize: 11.5,
-    color: "rgba(226,232,240,0.68)",
-    maxWidth: 270,
-    lineHeight: 16.5,
-  },
+  terms: { color: ON_ART.textSecondary, textAlign: "center" },
 });

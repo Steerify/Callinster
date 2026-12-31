@@ -23,15 +23,15 @@ import {
 } from "react-native-google-mobile-ads";
 import * as Notifications from "expo-notifications";
 import {
-  ActivityIndicator,
   Platform,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { HAIRLINE, TYPE } from "../constants/theme";
 import { useSubscription } from "../contexts/SubscriptionContext";
 import { useTheme } from "../contexts/ThemeContext";
+import { Button } from "./ui";
 
 // ─── Ad unit IDs ─────────────────────────────────────────────────────────────
 //
@@ -388,8 +388,8 @@ export function AdMobBanner() {
         justifyContent: "center",
         width: "100%",
         backgroundColor: colors.background,
-        borderTopWidth: failed ? 0 : 1,
-        borderTopColor: colors.border,
+        borderTopWidth: failed ? 0 : HAIRLINE,
+        borderTopColor: colors.divider,
         minHeight: failed ? 0 : 52,
         paddingVertical: failed ? 0 : 4,
       }}
@@ -412,9 +412,11 @@ export function AdMobBanner() {
               console.error("Could not open ad privacy options:", error);
             });
           }}
-          style={{ padding: 4 }}
+          accessibilityRole="button"
+          hitSlop={8}
+          style={{ paddingVertical: 8, paddingHorizontal: 16 }}
         >
-          <Text style={{ color: "#64748B", fontSize: 11 }}>Privacy options</Text>
+          <Text style={[TYPE.caption, { color: colors.textSecondary }]}>Ad privacy options</Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -481,16 +483,13 @@ export function RewardedAdButton({
   onReward,
   onUnavailable,
   onDismissed,
-  variant = "link",
 }: {
   label: string;
   onReward: () => void;
   onUnavailable?: () => void;
   onDismissed?: () => void;
-  variant?: "link" | "button";
 }) {
   const { adsEnabled, showRewarded } = useAds();
-  const { colors } = useTheme();
   const [loading, setLoading] = useState(false);
   const mounted = useRef(true);
   useEffect(
@@ -514,54 +513,13 @@ export function RewardedAdButton({
     else if (result === "dismissed") onDismissed?.();
   };
 
-  if (variant === "button") {
-    return (
-      <TouchableOpacity
-        onPress={() => void handlePress()}
-        disabled={loading}
-        style={{
-          width: "100%",
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 8,
-          paddingVertical: 13,
-          paddingHorizontal: 16,
-          borderRadius: 12,
-          borderWidth: 1.5,
-          borderColor: colors.primary,
-          backgroundColor: `${colors.primary}12`,
-          opacity: loading ? 0.7 : 1,
-        }}
-      >
-        {loading ? (
-          <ActivityIndicator size="small" color={colors.primary} />
-        ) : (
-          <Ionicons name="play-circle-outline" size={20} color={colors.primary} />
-        )}
-        <Text style={{ color: colors.primary, fontSize: 14, fontWeight: "700" }}>
-          {loading ? "Loading ad..." : label}
-        </Text>
-      </TouchableOpacity>
-    );
-  }
-
   return (
-    <TouchableOpacity
+    <Button
+      label={loading ? "Loading ad…" : label}
+      icon="play-circle-outline"
+      variant="secondary"
+      loading={loading}
       onPress={() => void handlePress()}
-      disabled={loading}
-      style={{
-        alignSelf: "center",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        padding: 10,
-      }}
-    >
-      {loading ? <ActivityIndicator size="small" /> : null}
-      <Text style={{ color: "#64748B", fontSize: 12, fontWeight: "600" }}>
-        {loading ? "Loading ad..." : label}
-      </Text>
-    </TouchableOpacity>
+    />
   );
 }

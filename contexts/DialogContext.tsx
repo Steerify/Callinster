@@ -15,10 +15,11 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Button } from "../components/ui/Button";
+import { RADIUS, SPACE, ThemeColors, TYPE } from "../constants/theme";
 import { useTheme } from "./ThemeContext";
 
 export type DialogTone =
@@ -81,65 +82,33 @@ export function useDialog() {
   return useContext(DialogContext);
 }
 
-const DEFAULT_ICONS: Record<DialogTone, keyof typeof Ionicons.glyphMap> = {
-  info: "information-circle",
-  success: "checkmark-circle",
-  warning: "alert-circle",
-  error: "close-circle",
+const TOAST_ICONS: Record<DialogTone, keyof typeof Ionicons.glyphMap> = {
+  info: "information-circle-outline",
+  success: "checkmark-circle-outline",
+  warning: "alert-circle-outline",
+  error: "close-circle-outline",
   vip: "star",
-  reward: "sparkles",
-  notification: "notifications",
+  reward: "gift-outline",
+  notification: "notifications-outline",
 };
 
-function getTonePalette(tone: DialogTone, isDark: boolean) {
+function getToneColor(tone: DialogTone, colors: ThemeColors) {
   switch (tone) {
     case "success":
-      return {
-        accent: isDark ? "#34D399" : "#059669",
-        halo: isDark ? "rgba(52,211,153,0.16)" : "rgba(16,185,129,0.12)",
-        ring: isDark ? "rgba(52,211,153,0.32)" : "rgba(16,185,129,0.24)",
-      };
+      return colors.success;
     case "warning":
-      return {
-        accent: isDark ? "#FBBF24" : "#D97706",
-        halo: isDark ? "rgba(251,191,36,0.16)" : "rgba(245,158,11,0.12)",
-        ring: isDark ? "rgba(251,191,36,0.32)" : "rgba(245,158,11,0.24)",
-      };
+      return colors.warning;
     case "error":
-      return {
-        accent: isDark ? "#F87171" : "#DC2626",
-        halo: isDark ? "rgba(248,113,113,0.16)" : "rgba(239,68,68,0.12)",
-        ring: isDark ? "rgba(248,113,113,0.32)" : "rgba(239,68,68,0.24)",
-      };
+      return colors.danger;
     case "vip":
-      return {
-        accent: isDark ? "#FBBF24" : "#B45309",
-        halo: isDark ? "rgba(251,191,36,0.18)" : "rgba(245,158,11,0.14)",
-        ring: isDark ? "rgba(251,191,36,0.45)" : "rgba(217,119,6,0.32)",
-      };
-    case "reward":
-      return {
-        accent: isDark ? "#A78BFA" : "#7C3AED",
-        halo: isDark ? "rgba(167,139,250,0.18)" : "rgba(124,58,237,0.12)",
-        ring: isDark ? "rgba(167,139,250,0.36)" : "rgba(124,58,237,0.28)",
-      };
-    case "notification":
-      return {
-        accent: isDark ? "#60A5FA" : "#1940BD",
-        halo: isDark ? "rgba(96,165,250,0.18)" : "rgba(25,64,189,0.11)",
-        ring: isDark ? "rgba(96,165,250,0.35)" : "rgba(25,64,189,0.24)",
-      };
+      return colors.vip;
     default:
-      return {
-        accent: isDark ? "#5B76FF" : "#091556",
-        halo: isDark ? "rgba(91,118,255,0.18)" : "rgba(9,21,86,0.10)",
-        ring: isDark ? "rgba(91,118,255,0.34)" : "rgba(9,21,86,0.20)",
-      };
+      return colors.textSecondary;
   }
 }
 
 export function DialogProvider({ children }: React.PropsWithChildren) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [dialog, setDialog] = useState<DialogOptions | null>(null);
   const [toast, setToast] = useState<ToastOptions | null>(null);
@@ -258,22 +227,20 @@ export function DialogProvider({ children }: React.PropsWithChildren) {
   );
 
   const tone: DialogTone = dialog?.tone ?? "info";
-  const palette = getTonePalette(tone, isDark);
   const resolvedActions: DialogAction[] =
     dialog?.actions && dialog.actions.length > 0
       ? dialog.actions
-      : [{ text: "Got it", style: "default" }];
+      : [{ text: "OK", style: "default" }];
   const stackButtons =
     resolvedActions.length > 2 ||
     resolvedActions.some((action) => action.text.length > 14);
   const toastTone: DialogTone = toast?.tone ?? "success";
-  const toastPalette = getTonePalette(toastTone, isDark);
 
   return (
     <DialogContext.Provider value={value}>
       {children}
 
-      {/* Sleek Themed Modal Dialog */}
+      {/* Dialog */}
       <Modal
         visible={Boolean(dialog)}
         transparent
@@ -285,7 +252,7 @@ export function DialogProvider({ children }: React.PropsWithChildren) {
       >
         <Animated.View
           style={[
-            dStyles.backdrop,
+            styles.backdrop,
             { backgroundColor: colors.overlay, opacity: fadeAnim },
           ]}
         >
@@ -297,103 +264,64 @@ export function DialogProvider({ children }: React.PropsWithChildren) {
           />
           {dialog ? (
             <Animated.View
+              accessibilityViewIsModal
               style={[
-                dStyles.card,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: tone === "vip" ? palette.ring : colors.border,
-                  borderWidth: tone === "vip" ? 1.5 : 1,
-                  shadowColor: isDark ? "#000" : "#091556",
-                  transform: [{ scale: scaleAnim }],
-                },
+                styles.card,
+                { backgroundColor: colors.surface, transform: [{ scale: scaleAnim }] },
               ]}
             >
-              <View style={[dStyles.accentBar, { backgroundColor: palette.accent }]} />
-
-              <View
-                style={[
-                  dStyles.iconHalo,
-                  { backgroundColor: palette.halo, borderColor: palette.ring },
-                ]}
-              >
+              {dialog.icon || tone === "vip" ? (
                 <Ionicons
-                  name={dialog.icon ?? DEFAULT_ICONS[tone]}
-                  size={26}
-                  color={palette.accent}
+                  name={dialog.icon ?? TOAST_ICONS[tone]}
+                  size={24}
+                  color={getToneColor(tone, colors)}
+                  style={styles.icon}
                 />
-              </View>
-
-              <Text style={[dStyles.title, { color: colors.text }]}>{dialog.title}</Text>
+              ) : null}
+              <Text accessibilityRole="header" style={[TYPE.headline, { color: colors.text }]}>
+                {dialog.title}
+              </Text>
               {dialog.message ? (
-                <Text style={[dStyles.message, { color: colors.textSecondary }]}>
+                <Text style={[TYPE.body, styles.message, { color: colors.textSecondary }]}>
                   {dialog.message}
                 </Text>
               ) : null}
 
-              <View
-                style={[
-                  dStyles.actionsWrap,
-                  stackButtons ? dStyles.actionsCol : dStyles.actionsRow,
-                ]}
-              >
-                {resolvedActions.map((action, idx) => {
-                  const isCancel = action.style === "cancel";
-                  const isDestructive = action.style === "destructive";
-                  const isVipBtn = action.style === "vip";
-                  const bg = isCancel
-                    ? isDark
-                      ? "rgba(255,255,255,0.06)"
-                      : "#F1F5F9"
-                    : isDestructive
-                      ? "#DC2626"
-                      : isVipBtn
-                        ? "#D97706"
-                        : tone === "reward"
-                          ? "#7C3AED"
-                          : tone === "success"
-                            ? "#059669"
-                            : colors.primary;
-                  const textColor = isCancel ? colors.textSecondary : "#FFFFFF";
-                  return (
-                    <TouchableOpacity
-                      key={`${action.text}-${idx}`}
-                      activeOpacity={0.85}
-                      style={[
-                        dStyles.actionBtn,
-                        !stackButtons && { flex: 1 },
-                        {
-                          backgroundColor: bg,
-                          borderColor: isCancel ? colors.border : "transparent",
-                          borderWidth: isCancel ? 1 : 0,
-                        },
-                      ]}
-                      onPress={() => {
-                        dismissDialog();
-                        if (action.onPress) {
-                          setTimeout(() => {
-                            void action.onPress?.();
-                          }, 80);
-                        }
-                      }}
-                    >
-                      <Text style={[dStyles.actionText, { color: textColor }]}>
-                        {action.text}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+              <View style={[styles.actions, stackButtons ? styles.actionsCol : styles.actionsRow]}>
+                {resolvedActions.map((action, idx) => (
+                  <Button
+                    key={`${action.text}-${idx}`}
+                    label={action.text}
+                    variant={
+                      action.style === "cancel"
+                        ? "secondary"
+                        : action.style === "destructive"
+                          ? "danger"
+                          : "primary"
+                    }
+                    onPress={() => {
+                      dismissDialog();
+                      if (action.onPress) {
+                        setTimeout(() => {
+                          void action.onPress?.();
+                        }, 80);
+                      }
+                    }}
+                    style={stackButtons ? undefined : styles.actionFill}
+                  />
+                ))}
               </View>
             </Animated.View>
           ) : null}
         </Animated.View>
       </Modal>
 
-      {/* Non-blocking Floating Toast */}
+      {/* Non-blocking toast */}
       {toast ? (
         <Animated.View
           pointerEvents="box-none"
           style={[
-            dStyles.toastHost,
+            styles.toastHost,
             {
               top: Math.max(insets.top, Platform.OS === "android" ? 20 : 12) + 8,
               opacity: toastFade,
@@ -401,153 +329,69 @@ export function DialogProvider({ children }: React.PropsWithChildren) {
             },
           ]}
         >
-          <TouchableOpacity
-            activeOpacity={0.9}
+          <Pressable
             onPress={hideToast}
-            style={[
-              dStyles.toastCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: toastPalette.ring,
-                shadowColor: isDark ? "#000" : "#091556",
-              },
-            ]}
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            style={[styles.toast, { backgroundColor: colors.surface }]}
           >
-            <View style={[dStyles.toastIcon, { backgroundColor: toastPalette.halo }]}>
-              <Ionicons
-                name={toast.icon ?? DEFAULT_ICONS[toastTone]}
-                size={18}
-                color={toastPalette.accent}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[dStyles.toastTitle, { color: colors.text }]} numberOfLines={1}>
+            <Ionicons
+              name={toast.icon ?? TOAST_ICONS[toastTone]}
+              size={22}
+              color={getToneColor(toastTone, colors)}
+            />
+            <View style={styles.toastText}>
+              <Text style={[TYPE.bodyStrong, { color: colors.text }]} numberOfLines={1}>
                 {toast.title}
               </Text>
               {toast.subtitle ? (
-                <Text
-                  style={[dStyles.toastSubtitle, { color: colors.subtext }]}
-                  numberOfLines={2}
-                >
+                <Text style={[TYPE.footnote, { color: colors.textSecondary }]} numberOfLines={2}>
                   {toast.subtitle}
                 </Text>
               ) : null}
             </View>
-          </TouchableOpacity>
+          </Pressable>
         </Animated.View>
       ) : null}
     </DialogContext.Provider>
   );
 }
 
-const dStyles = StyleSheet.create({
+const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    paddingHorizontal: 24,
+    paddingHorizontal: SPACE.xxl,
   },
-  card: {
-    width: "100%",
-    maxWidth: 360,
-    borderRadius: 24,
-    paddingHorizontal: 22,
-    paddingTop: 26,
-    paddingBottom: 20,
-    alignItems: "center",
-    overflow: "hidden",
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.24,
-    shadowRadius: 28,
-    elevation: 16,
-  },
-  accentBar: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 4,
-  },
-  iconHalo: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 1.5,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 14,
-  },
-  title: {
-    fontSize: 18.5,
-    fontWeight: "800",
-    textAlign: "center",
-    letterSpacing: -0.3,
-    marginBottom: 6,
-  },
-  message: {
-    fontSize: 14,
-    lineHeight: 20.5,
-    textAlign: "center",
-    marginBottom: 20,
-    paddingHorizontal: 4,
-  },
-  actionsWrap: {
-    width: "100%",
-    gap: 10,
-  },
-  actionsRow: {
-    flexDirection: "row",
-  },
-  actionsCol: {
-    flexDirection: "column",
-  },
-  actionBtn: {
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  actionText: {
-    fontSize: 14.5,
-    fontWeight: "700",
-  },
+  card: { width: "100%", maxWidth: 360, borderRadius: RADIUS.lg, padding: SPACE.xl },
+  icon: { marginBottom: SPACE.sm },
+  message: { marginTop: SPACE.sm },
+  actions: { gap: SPACE.sm, marginTop: SPACE.xl },
+  actionsRow: { flexDirection: "row" },
+  actionsCol: { flexDirection: "column-reverse" },
+  actionFill: { flex: 1 },
   toastHost: {
     position: "absolute",
-    left: 16,
-    right: 16,
+    left: SPACE.lg,
+    right: SPACE.lg,
     alignItems: "center",
     zIndex: 9999,
   },
-  toastCard: {
+  toast: {
     width: "100%",
     maxWidth: 400,
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 16,
-    borderWidth: 1.2,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.18,
-    shadowRadius: 18,
-    elevation: 10,
+    gap: SPACE.md,
+    padding: SPACE.lg,
+    borderRadius: RADIUS.md,
+    // A toast floats over content, so it keeps one soft shadow.
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    elevation: 4,
   },
-  toastIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  toastTitle: {
-    fontSize: 13.5,
-    fontWeight: "800",
-  },
-  toastSubtitle: {
-    fontSize: 12,
-    marginTop: 1,
-    lineHeight: 16,
-  },
+  toastText: { flex: 1, gap: 2 },
 });

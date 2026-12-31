@@ -1,3 +1,17 @@
+// Trial run of a smaller Android APK: only the EAS "preview" profile gets code shrinking and
+// phone-only CPU types. Once a preview build works on a real phone, use this for production too.
+const smallAndroidBuild = process.env.EAS_BUILD_PROFILE === "preview"
+  ? {
+      "enableMinifyInReleaseBuilds": true,
+      "enableShrinkResourcesInReleaseBuilds": true,
+      "buildArchs": ["armeabi-v7a", "arm64-v8a"],
+      "extraProguardRules": [
+        "-keep class com.swmansion.reanimated.** { *; }",
+        "-keep class com.facebook.react.turbomodule.** { *; }"
+      ].join("\n")
+    }
+  : {};
+
 module.exports = {
   "expo": {
     "name": "Callinster",
@@ -77,7 +91,8 @@ module.exports = {
         "expo-build-properties",
         {
           "android": {
-            "jvmArgs": "-Xmx2048m -XX:MaxMetaspaceSize=512m"
+            "jvmArgs": "-Xmx2048m -XX:MaxMetaspaceSize=512m",
+            ...smallAndroidBuild
           }
         }
       ],

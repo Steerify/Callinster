@@ -161,50 +161,44 @@ export type MoodOption = {
   label: string;
   shortLabel: string;
   icon: string;
-  color: string;
   tagline: string;
 };
 
 export const MOOD_OPTIONS: MoodOption[] = [
   {
     id: "happy",
-    label: "Upbeat & Social",
+    label: "Upbeat",
     shortLabel: "Upbeat",
-    icon: "sunny",
-    color: "#F59E0B",
-    tagline: "Share good energy with your circle",
+    icon: "sunny-outline",
+    tagline: "Cheerful reminders",
   },
   {
     id: "focused",
-    label: "Busy & Focused",
-    shortLabel: "Focused",
-    icon: "flash",
-    color: "#3B82F6",
-    tagline: "Quick 60-second check-ins only",
+    label: "Busy",
+    shortLabel: "Busy",
+    icon: "timer-outline",
+    tagline: "Quick check-ins of a minute or two",
   },
   {
     id: "stressed",
-    label: "Need Support",
-    shortLabel: "Low / Calm",
-    icon: "leaf",
-    color: "#10B981",
-    tagline: "Gentle calls with comforting voices",
+    label: "Low",
+    shortLabel: "Low",
+    icon: "leaf-outline",
+    tagline: "Gentle reminders, no pressure",
   },
   {
     id: "nostalgic",
     label: "Reflective",
     shortLabel: "Reflective",
-    icon: "moon",
-    color: "#8B5CF6",
-    tagline: "Reconnect with people you miss",
+    icon: "moon-outline",
+    tagline: "People you haven't spoken to in a while",
   },
   {
     id: "celebratory",
-    label: "Celebratory",
-    shortLabel: "Celebrate",
-    icon: "sparkles",
-    color: "#EC4899",
-    tagline: "Pass along warmth & milestones",
+    label: "Celebrating",
+    shortLabel: "Celebrating",
+    icon: "balloon-outline",
+    tagline: "Share good news",
   },
 ];
 

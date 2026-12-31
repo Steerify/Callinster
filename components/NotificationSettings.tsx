@@ -1,14 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
-import {
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
-import { ALL_FEATURES_FREE_OVERRIDE } from "../contexts/SubscriptionContext";
+import { StyleSheet, Text, View } from "react-native";
+import { NUMERIC, SPACE, TYPE } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
 import { UserMood } from "../types/callinster";
 import { isAIEnabled } from "../utils/ai";
@@ -28,14 +21,13 @@ import {
   setReminderPreferences,
   setUserMood,
 } from "../utils/notificationEngine";
+import { Chip, IconButton, ListRow, Section, Toggle } from "./ui";
 
 interface NotificationSettingsProps {
-  tier: string;
   onPreferencesUpdated?: () => void;
 }
 
 export default function NotificationSettings({
-  tier,
   onPreferencesUpdated,
 }: NotificationSettingsProps) {
   const { colors } = useTheme();
@@ -110,189 +102,118 @@ export default function NotificationSettings({
     changed();
   };
 
+  const nudgeTimes = getNudgeTimes(perDay)
+    .map(({ hour, minute }) =>
+      new Date(2000, 0, 1, hour, minute).toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    )
+    .join(", ");
+
   return (
-    <ScrollView showsVerticalScrollIndicator={false}>
-      {/* Mood Selector */}
-      <View style={nsStyles.block}>
-        <Text style={[nsStyles.heading, { color: colors.text }]}>
-          Current Mood
-        </Text>
-        <Text style={[nsStyles.desc, { color: colors.subtext }]}>
-          Tailors notification tone & suggestions to how you feel today
-        </Text>
-        <View style={nsStyles.moodGrid}>
-          {MOOD_OPTIONS.map((opt) => {
-            const active = mood === opt.id;
-            return (
-              <TouchableOpacity
-                key={opt.id}
-                onPress={() => handleMoodSelect(opt.id)}
-                style={[
-                  nsStyles.moodChip,
-                  {
-                    backgroundColor: active ? `${opt.color}20` : colors.card,
-                    borderColor: active ? opt.color : colors.border,
-                  },
-                ]}
-              >
+    <View>
+      <Section title="How are you feeling?" plain>
+        <View style={styles.moods}>
+          {MOOD_OPTIONS.map((opt) => (
+            <Chip
+              key={opt.id}
+              label={opt.label}
+              selected={mood === opt.id}
+              onPress={() => void handleMoodSelect(opt.id)}
+              icon={
                 <Ionicons
-                  name={opt.icon as any}
-                  size={15}
-                  color={active ? opt.color : colors.subtext}
+                  name={opt.icon as keyof typeof Ionicons.glyphMap}
+                  size={16}
+                  color={mood === opt.id ? colors.primary : colors.textSecondary}
                 />
-                <Text
-                  style={{
-                    color: active ? opt.color : colors.textSecondary,
-                    fontSize: 12.5,
-                    fontWeight: "700",
-                  }}
-                >
-                  {opt.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+              }
+            />
+          ))}
         </View>
-      </View>
+        <Text style={[TYPE.footnote, styles.hint, { color: colors.textTertiary }]}>
+          Sets the tone of your reminders.
+        </Text>
+      </Section>
 
-      {/* Daily Reminders */}
-      <View style={[nsStyles.switchRow, { borderColor: colors.divider }]}>
-        <View style={{ flex: 1, paddingRight: 12 }}>
-          <Text style={[nsStyles.heading, { color: colors.text }]}>
-            Smart Contact Nudges
-          </Text>
-          <Text style={[nsStyles.desc, { color: colors.subtext }]}>
-            Rotates non-favorites & 1 favorite without repeating until complete
-          </Text>
-        </View>
-        <Switch
-          value={dailyRemindersEnabled}
-          onValueChange={handleDailySwitch}
-          trackColor={{ false: colors.border, true: colors.primary }}
-          thumbColor="#FFFFFF"
-        />
-      </View>
-
-      {/* Holiday Reminders */}
-      <View style={[nsStyles.switchRow, { borderColor: colors.divider }]}>
-        <View style={{ flex: 1, paddingRight: 12 }}>
-          <Text style={[nsStyles.heading, { color: colors.text }]}>
-            Holiday & Family Calls
-          </Text>
-          <Text style={[nsStyles.desc, { color: colors.subtext }]}>
-            Prioritizes family & friends on Christmas, New Year & special days
-          </Text>
-        </View>
-        <Switch
-          value={holidayRemindersEnabled}
-          onValueChange={handleHolidaySwitch}
-          trackColor={{ false: colors.border, true: colors.secondary }}
-          thumbColor="#FFFFFF"
-        />
-      </View>
-
-      {isAIEnabled() && (
-        <View style={[nsStyles.switchRow, { borderColor: colors.divider }]}>
-          <View style={{ flex: 1, paddingRight: 12 }}>
-            <Text style={[nsStyles.heading, { color: colors.text }]}>
-              AI Special Reminders ✨
-            </Text>
-            <Text style={[nsStyles.desc, { color: colors.subtext }]}>
-              Learns who matters to you and when you respond, then adds personal reminders for celebrations, seasons & the right moments
-            </Text>
-          </View>
-          <Switch
-            value={aiRemindersOn}
-            onValueChange={handleAISwitch}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor="#FFFFFF"
-          />
-        </View>
-      )}
-
-      {/* Schedule card */}
-      <View
-        style={[
-          nsStyles.scheduleBox,
-          { backgroundColor: colors.card, borderColor: colors.border },
-        ]}
+      <Section
+        title="Reminders"
+        footer={dailyRemindersEnabled ? `Sent at ${nudgeTimes}` : "Daily reminders are off."}
       >
-        <Text style={[nsStyles.heading, { color: colors.text }]}>Nudges per day</Text>
-        <Text style={[nsStyles.desc, { color: colors.subtext }]}>
-          How many contact nudges you get each day ({NUDGES_PER_DAY_MIN}–{NUDGES_PER_DAY_MAX})
-        </Text>
-        <View style={nsStyles.stepperRow}>
-          <TouchableOpacity
-            accessibilityLabel="Fewer nudges per day"
-            disabled={perDay <= NUDGES_PER_DAY_MIN}
-            onPress={() => void changePerDay(perDay - 1)}
-            style={[nsStyles.stepBtn, { borderColor: colors.border, opacity: perDay <= NUDGES_PER_DAY_MIN ? 0.4 : 1 }]}
-          >
-            <Ionicons name="remove" size={20} color={colors.primary} />
-          </TouchableOpacity>
-          <Text style={[nsStyles.stepValue, { color: colors.text }]}>{perDay}</Text>
-          <TouchableOpacity
-            accessibilityLabel="More nudges per day"
-            disabled={perDay >= NUDGES_PER_DAY_MAX}
-            onPress={() => void changePerDay(perDay + 1)}
-            style={[nsStyles.stepBtn, { borderColor: colors.border, opacity: perDay >= NUDGES_PER_DAY_MAX ? 0.4 : 1 }]}
-          >
-            <Ionicons name="add" size={20} color={colors.primary} />
-          </TouchableOpacity>
-        </View>
-        <Text style={{ color: colors.textSecondary, fontSize: 12.5, marginTop: 8 }}>
-          {dailyRemindersEnabled
-            ? `At ${getNudgeTimes(perDay)
-              .map(({ hour, minute }) =>
-                new Date(2000, 0, 1, hour, minute).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-              )
-              .join(" · ")}`
-            : "Turn on Smart Contact Nudges to receive these."}
-        </Text>
-        {!ALL_FEATURES_FREE_OVERRIDE && tier !== "elite" && (
-          <Text style={{ color: colors.primary, fontSize: 11.5, marginTop: 8, fontWeight: "600" }}>
-            Elite members also get distraction-free banners & unlimited favorites.
-          </Text>
-        )}
-      </View>
-    </ScrollView>
+        <ListRow
+          title="Daily reminders"
+          subtitle="Rotates through your contacts, plus one favorite"
+          trailing={
+            <Toggle
+              accessibilityLabel="Daily reminders"
+              value={dailyRemindersEnabled}
+              onValueChange={(value) => void handleDailySwitch(value)}
+            />
+          }
+        />
+        <ListRow
+          title="Reminders per day"
+          trailing={
+            <View style={styles.stepper}>
+              <IconButton
+                icon="remove"
+                color={colors.primary}
+                accessibilityLabel="Fewer reminders per day"
+                disabled={perDay <= NUDGES_PER_DAY_MIN}
+                onPress={() => void changePerDay(perDay - 1)}
+              />
+              <Text style={[TYPE.headline, NUMERIC, styles.stepValue, { color: colors.text }]}>
+                {perDay}
+              </Text>
+              <IconButton
+                icon="add"
+                color={colors.primary}
+                accessibilityLabel="More reminders per day"
+                disabled={perDay >= NUDGES_PER_DAY_MAX}
+                onPress={() => void changePerDay(perDay + 1)}
+              />
+            </View>
+          }
+        />
+        <ListRow
+          title="Holidays and family days"
+          subtitle="Christmas, New Year, Mother's Day and others"
+          last={!isAIEnabled()}
+          trailing={
+            <Toggle
+              accessibilityLabel="Holidays and family days"
+              value={holidayRemindersEnabled}
+              onValueChange={(value) => void handleHolidaySwitch(value)}
+            />
+          }
+        />
+        {isAIEnabled() ? (
+          <ListRow
+            title="AI reminders ✨"
+            subtitle="Written for who you call and when you usually respond"
+            last
+            trailing={
+              <Toggle
+                accessibilityLabel="AI reminders"
+                value={aiRemindersOn}
+                onValueChange={(value) => void handleAISwitch(value)}
+              />
+            }
+          />
+        ) : null}
+      </Section>
+    </View>
   );
 }
 
-const nsStyles = StyleSheet.create({
-  block: { marginBottom: 18 },
-  heading: { fontSize: 15, fontWeight: "700" },
-  desc: { fontSize: 12.5, lineHeight: 17, marginTop: 3 },
-  moodGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginTop: 10,
-  },
-  moodChip: {
+const styles = StyleSheet.create({
+  moods: { flexDirection: "row", flexWrap: "wrap", gap: SPACE.sm },
+  hint: { marginTop: SPACE.sm, paddingHorizontal: SPACE.xs },
+  stepper: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 12,
-    borderWidth: 1,
+    marginVertical: -SPACE.md,
+    marginRight: -SPACE.md,
   },
-  switchRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 14,
-    borderTopWidth: 1,
-  },
-  stepperRow: { flexDirection: "row", alignItems: "center", gap: 18, marginTop: 10 },
-  stepBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
-  stepValue: { fontSize: 22, fontWeight: "800", minWidth: 28, textAlign: "center" },
-  scheduleBox: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 14,
-    marginTop: 10,
-    marginBottom: 16,
-  },
+  stepValue: { minWidth: 24, textAlign: "center" },
 });

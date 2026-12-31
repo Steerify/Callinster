@@ -3,17 +3,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as IntentLauncher from "expo-intent-launcher";
 import * as Linking from "expo-linking";
 import React, { useEffect, useMemo, useState } from "react";
-import {
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { HAIRLINE, HIT, NUMERIC, RADIUS, SPACE, TYPE } from "../constants/theme";
 import { useDialog } from "../contexts/DialogContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { MyContact } from "../types/callinster";
@@ -35,7 +26,9 @@ import {
   VIP_TIME_PRESETS,
   VipCadence,
   VipPreference,
+  warmthColor,
 } from "../utils/vipPreferences";
+import { Avatar, Button, Chip, IconButton, ListRow, Section, Sheet, Toggle } from "./ui";
 
 export type ReachOutTarget = {
   contactId?: string;
@@ -50,38 +43,21 @@ type ChannelItem = {
   id: string;
   name: string;
   icon: keyof typeof Ionicons.glyphMap;
-  color: string;
-  tint: string;
   requiresUsername?: boolean;
   usernameField?: string;
 };
 
 const CHANNELS: ChannelItem[] = [
-  { id: "phone", name: "Phone", icon: "call", color: "#10B981", tint: "rgba(16,185,129,0.14)" },
-  { id: "whatsapp", name: "WhatsApp", icon: "logo-whatsapp", color: "#25D366", tint: "rgba(37,211,102,0.14)" },
-  { id: "whatsappbiz", name: "WA Business", icon: "briefcase", color: "#0F766E", tint: "rgba(15,118,110,0.14)" },
-  { id: "telegram", name: "Telegram", icon: "paper-plane", color: "#229ED9", tint: "rgba(34,158,217,0.14)" },
-  { id: "sms", name: "SMS", icon: "chatbubble-ellipses", color: "#6366F1", tint: "rgba(99,102,241,0.14)" },
-  { id: "instagram", name: "Instagram", icon: "logo-instagram", color: "#C13584", tint: "rgba(193,53,132,0.14)", requiresUsername: true, usernameField: "instagramUsername" },
-  { id: "facebook", name: "Facebook", icon: "logo-facebook", color: "#1877F3", tint: "rgba(24,119,243,0.14)", requiresUsername: true, usernameField: "facebookUsername" },
-  { id: "snapchat", name: "Snapchat", icon: "logo-snapchat", color: "#CA8A04", tint: "rgba(234,179,8,0.15)", requiresUsername: true, usernameField: "snapchatUsername" },
-  { id: "linkedin", name: "LinkedIn", icon: "logo-linkedin", color: "#0077B5", tint: "rgba(0,119,181,0.14)", requiresUsername: true, usernameField: "linkedinUsername" },
+  { id: "phone", name: "Phone", icon: "call-outline" },
+  { id: "whatsapp", name: "WhatsApp", icon: "logo-whatsapp" },
+  { id: "whatsappbiz", name: "WhatsApp Business", icon: "logo-whatsapp" },
+  { id: "telegram", name: "Telegram", icon: "paper-plane-outline" },
+  { id: "sms", name: "SMS", icon: "chatbubble-outline" },
+  { id: "instagram", name: "Instagram", icon: "logo-instagram", requiresUsername: true, usernameField: "instagramUsername" },
+  { id: "facebook", name: "Facebook", icon: "logo-facebook", requiresUsername: true, usernameField: "facebookUsername" },
+  { id: "snapchat", name: "Snapchat", icon: "logo-snapchat", requiresUsername: true, usernameField: "snapchatUsername" },
+  { id: "linkedin", name: "LinkedIn", icon: "logo-linkedin", requiresUsername: true, usernameField: "linkedinUsername" },
 ];
-
-const AVATAR_COLORS = [
-  "#7c3aed",
-  "#091556",
-  "#1940bd",
-  "#0ea5e9",
-  "#10b981",
-  "#d97706",
-  "#e11d48",
-];
-
-function getAvatarColor(name: string) {
-  if (!name) return AVATAR_COLORS[0];
-  return AVATAR_COLORS[name.charCodeAt(0) % AVATAR_COLORS.length];
-}
 
 function cleanPhone(raw: string) {
   let phone = raw.replace(/[^\d+]/g, "");
@@ -126,8 +102,7 @@ export default function VipReachOutSheet({
   onScheduleCall,
   onInteractionLogged,
 }: VipReachOutSheetProps) {
-  const { colors, isDark } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   const { showDialog, showToast } = useDialog();
 
   const [interactions, setInteractions] = useState<Interaction[]>([]);
@@ -369,8 +344,7 @@ export default function VipReachOutSheet({
     }
     onClose();
     showToast({
-      title: `Nice! Marked ${target.name.split(/\s+/)[0]} as reached`,
-      subtitle: "Your warmth streak is updated.",
+      title: `Logged a check-in with ${target.name.split(/\s+/)[0]}`,
       tone: "success",
       icon: "checkmark-circle",
     });
@@ -410,555 +384,176 @@ export default function VipReachOutSheet({
 
   if (!target) return null;
 
-  const goldAccent = isDark ? "#FBBF24" : "#D97706";
-  const ringColor = isVip ? warmth?.color ?? goldAccent : colors.primary;
-
   return (
-    <Modal
-      visible={Boolean(target)}
-      transparent
-      animationType="slide"
-      statusBarTranslucent
-      onRequestClose={onClose}
-    >
-      <View style={[sStyles.backdrop, { backgroundColor: colors.overlay }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View
-          style={[
-            sStyles.sheet,
-            {
-              backgroundColor: colors.surface,
-              borderTopColor: isVip ? goldAccent : colors.border,
-              borderTopWidth: isVip ? 2 : 1,
-              paddingBottom: Math.max(insets.bottom, 16) + 8,
-            },
-          ]}
-        >
-          <View style={[sStyles.handle, { backgroundColor: colors.border }]} />
-
-          {/* Header */}
-          <View style={sStyles.header}>
-            <View style={[sStyles.avatarRing, { borderColor: ringColor }]}>
-              <View style={[sStyles.avatar, { backgroundColor: getAvatarColor(target.name) }]}>
-                <Text style={sStyles.avatarText}>
-                  {(target.name || "?").charAt(0).toUpperCase()}
-                </Text>
-              </View>
-            </View>
-
-            <View style={{ flex: 1, paddingRight: 8 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                <Text style={[sStyles.name, { color: colors.text }]} numberOfLines={1}>
-                  {target.name}
-                </Text>
-                {isVip ? (
-                  <View style={[sStyles.vipBadge, { backgroundColor: colors.tintGold }]}>
-                    <Ionicons name="star" size={10} color={goldAccent} />
-                    <Text style={[sStyles.vipBadgeText, { color: goldAccent }]}>VIP</Text>
-                  </View>
-                ) : null}
-              </View>
-
-              {phone ? (
-                <Text style={[sStyles.phone, { color: colors.subtext }]} numberOfLines={1}>
-                  {phone}
-                </Text>
-              ) : null}
-
-              {warmth ? (
-                <View style={sStyles.warmthRow}>
-                  <View style={[sStyles.warmthDot, { backgroundColor: warmth.color }]} />
-                  <Text style={[sStyles.warmthText, { color: colors.textSecondary }]}>
-                    {warmth.label}
-                    {warmth.reachedThisMonth > 0
-                      ? ` · ${warmth.reachedThisMonth}× this month`
-                      : ""}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-
-            <TouchableOpacity
-              onPress={onClose}
-              style={[sStyles.closeBtn, { backgroundColor: colors.card }]}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Ionicons name="close" size={20} color={colors.subtext} />
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 430 }}>
-            <Text style={[sStyles.sectionLabel, { color: colors.subtext }]}>
-              Where would you like to reach out?
-            </Text>
-
-            {/* Recommended / Most used hero button */}
-            {topChannel ? (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => void launchChannel(topChannel)}
-                style={[
-                  sStyles.heroChannel,
-                  {
-                    backgroundColor: topChannel.tint,
-                    borderColor: isVip ? `${goldAccent}66` : `${topChannel.color}55`,
-                  },
-                ]}
+    <Sheet
+      visible
+      onClose={onClose}
+      header={
+        <View style={styles.header}>
+          <Avatar name={target.name} size={48} />
+          <View style={styles.headerText}>
+            <View style={styles.nameRow}>
+              <Text
+                accessibilityRole="header"
+                style={[TYPE.headline, styles.name, { color: colors.text }]}
+                numberOfLines={1}
               >
-                <View style={[sStyles.heroIcon, { backgroundColor: topChannel.color }]}>
-                  <Ionicons name={topChannel.icon} size={20} color="#FFFFFF" />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    <Text style={[sStyles.heroName, { color: colors.text }]}>
-                      {topChannel.name}
-                    </Text>
-                    <View style={[sStyles.recPill, { backgroundColor: colors.tintGold }]}>
-                      <Ionicons name="sparkles" size={9} color={goldAccent} />
-                      <Text style={{ color: goldAccent, fontSize: 10, fontWeight: "800" }}>
-                        {vipPref.defaultApp === topChannel.id ? "DEFAULT" : "MOST USED"}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={{ color: colors.subtext, fontSize: 12, marginTop: 2 }}>
-                    Tap to connect immediately
-                  </Text>
-                </View>
-                <Ionicons name="arrow-forward-circle" size={26} color={topChannel.color} />
-              </TouchableOpacity>
+                {target.name}
+              </Text>
+              {isVip ? (
+                <Ionicons name="star" size={14} color={colors.vip} accessibilityLabel="VIP" />
+              ) : null}
+            </View>
+            {phone ? (
+              <Text style={[TYPE.footnote, NUMERIC, { color: colors.textSecondary }]} numberOfLines={1}>
+                {phone}
+              </Text>
             ) : null}
+            {warmth ? (
+              <Text style={[TYPE.footnote, NUMERIC, { color: warmthColor(warmth.status, colors) }]}>
+                {warmth.label}
+                {warmth.reachedThisMonth > 0 ? ` · ${warmth.reachedThisMonth} this month` : ""}
+              </Text>
+            ) : null}
+          </View>
+          <IconButton icon="close" onPress={onClose} accessibilityLabel="Close" />
+        </View>
+      }
+    >
+      {topChannel ? (
+        <View style={styles.top}>
+          <Button
+            label={`${topChannel.id === "phone" ? "Call" : "Open"} ${topChannel.id === "phone" ? target.name.split(/\s+/)[0] : topChannel.name}`}
+            icon={topChannel.icon}
+            onPress={() => void launchChannel(topChannel)}
+          />
+          <Text style={[TYPE.caption, styles.topHint, { color: colors.textTertiary }]}>
+            {vipPref.defaultApp === topChannel.id ? "Your default for this contact" : "What you use most"}
+          </Text>
+        </View>
+      ) : null}
 
-            {/* 2-column visual channel grid */}
-            {gridChannels.length > 0 ? (
-              <View style={sStyles.grid}>
-                {gridChannels.map((ch) => (
-                  <TouchableOpacity
-                    key={ch.id}
-                    activeOpacity={0.82}
-                    onPress={() => void launchChannel(ch)}
-                    style={[
-                      sStyles.gridTile,
-                      { backgroundColor: colors.card, borderColor: colors.border },
-                    ]}
-                  >
-                    <View style={[sStyles.tileIcon, { backgroundColor: ch.tint }]}>
-                      <Ionicons name={ch.icon} size={18} color={ch.color} />
-                    </View>
-                    <Text style={[sStyles.tileLabel, { color: colors.text }]} numberOfLines={1}>
-                      {ch.name}
-                    </Text>
-                  </TouchableOpacity>
+      {gridChannels.length > 0 ? (
+        <Section title={topChannel ? "Other ways to reach them" : "How do you want to reach them?"}>
+          {gridChannels.map((ch, idx) => (
+            <ListRow
+              key={ch.id}
+              icon={ch.icon}
+              title={ch.name}
+              onPress={() => void launchChannel(ch)}
+              last={idx === gridChannels.length - 1}
+            />
+          ))}
+        </Section>
+      ) : visibleChannels.length === 0 ? (
+        <Text style={[TYPE.body, styles.empty, { color: colors.textSecondary }]}>
+          No phone number or username saved for this contact.
+        </Text>
+      ) : null}
+
+      <Section title="Not now?" plain>
+        <View style={styles.chipRow}>
+          <Chip label="Snooze 15 min" onPress={() => void handleSnooze(15)} />
+          <Chip label="Snooze 1 hour" onPress={() => void handleSnooze(60)} />
+          <Chip label="Already spoke" onPress={() => void handleAlreadySpoke()} />
+        </View>
+      </Section>
+
+      {isVip && contactId ? (
+        <Section title="VIP reminders">
+          <ListRow
+            title="Remember my choice"
+            subtitle={
+              vipPref.defaultApp
+                ? `Opens ${CHANNELS.find((c) => c.id === vipPref.defaultApp)?.name ?? vipPref.defaultApp} from reminders`
+                : rememberChoice
+                  ? "The next app you pick becomes the default"
+                  : "Ask every time"
+            }
+            trailing={
+              <Toggle
+                accessibilityLabel="Remember my choice"
+                value={rememberChoice}
+                onValueChange={() => void toggleRemember()}
+              />
+            }
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showCadence }}
+            onPress={() => setShowCadence((prev) => !prev)}
+            style={styles.cadenceHeader}
+          >
+            <Text style={[TYPE.body, styles.cadenceTitle, { color: colors.text }]}>Remind me</Text>
+            <Text style={[TYPE.body, NUMERIC, { color: colors.textSecondary }]}>
+              {formatVipCadenceLabel(vipPref)}
+            </Text>
+            <Ionicons
+              name={showCadence ? "chevron-up" : "chevron-down"}
+              size={16}
+              color={colors.textTertiary}
+            />
+          </Pressable>
+          {showCadence ? (
+            <View style={[styles.cadence, { borderTopColor: colors.divider }]}>
+              <View style={styles.chipRow}>
+                {CADENCE_OPTIONS.map((opt) => (
+                  <Chip
+                    key={opt.id}
+                    label={opt.shortLabel}
+                    selected={vipPref.cadence === opt.id}
+                    onPress={() => void updateCadence(opt.id)}
+                  />
                 ))}
               </View>
-            ) : visibleChannels.length === 0 ? (
-              <View style={[sStyles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Ionicons name="call-outline" size={22} color={colors.subtext} />
-                <Text style={{ color: colors.subtext, fontSize: 13, flex: 1 }}>
-                  No phone number or social handles saved for this contact yet.
-                </Text>
-              </View>
-            ) : null}
-
-            {/* Quick habit chips */}
-            <View style={sStyles.chipRow}>
-              <TouchableOpacity
-                onPress={() => void handleSnooze(15)}
-                style={[sStyles.habitChip, { backgroundColor: colors.card, borderColor: colors.border }]}
-              >
-                <Ionicons name="time-outline" size={14} color={colors.textSecondary} />
-                <Text style={[sStyles.habitChipText, { color: colors.textSecondary }]}>
-                  Snooze 15m
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => void handleSnooze(60)}
-                style={[sStyles.habitChip, { backgroundColor: colors.card, borderColor: colors.border }]}
-              >
-                <Ionicons name="alarm-outline" size={14} color={colors.textSecondary} />
-                <Text style={[sStyles.habitChipText, { color: colors.textSecondary }]}>
-                  Snooze 1h
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => void handleAlreadySpoke()}
-                style={[
-                  sStyles.habitChip,
-                  {
-                    backgroundColor: "rgba(16,185,129,0.12)",
-                    borderColor: "rgba(16,185,129,0.32)",
-                  },
-                ]}
-              >
-                <Ionicons name="checkmark-done" size={14} color="#10B981" />
-                <Text style={[sStyles.habitChipText, { color: "#10B981" }]}>
-                  Already spoke
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* VIP Controls: Always remember + Reminder cadence */}
-            {isVip && contactId ? (
-              <View style={[sStyles.vipControls, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <TouchableOpacity
-                  onPress={() => void toggleRemember()}
-                  style={sStyles.controlRow}
-                  activeOpacity={0.8}
-                >
-                  <View style={[sStyles.controlIcon, { backgroundColor: colors.tintPrimary }]}>
-                    <Ionicons
-                      name={rememberChoice ? "flash" : "help-circle-outline"}
-                      size={16}
-                      color={colors.primary}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.text, fontSize: 13.5, fontWeight: "700" }}>
-                      Remember my choice
-                    </Text>
-                    <Text style={{ color: colors.subtext, fontSize: 11.5, marginTop: 1 }}>
-                      {vipPref.defaultApp
-                        ? `Auto-opens ${CHANNELS.find((c) => c.id === vipPref.defaultApp)?.name ?? vipPref.defaultApp} on tap`
-                        : rememberChoice
-                          ? "Next channel you tap becomes default"
-                          : "Always show this sheet when reminding"}
-                    </Text>
-                  </View>
-                  <View
-                    style={[
-                      sStyles.switchTrack,
-                      {
-                        backgroundColor: rememberChoice ? colors.primary : isDark ? "#283464" : "#CBD5E1",
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        sStyles.switchThumb,
-                        { transform: [{ translateX: rememberChoice ? 16 : 2 }] },
-                      ]}
-                    />
-                  </View>
-                </TouchableOpacity>
-
-                <View style={[sStyles.divider, { backgroundColor: colors.divider }]} />
-
-                <TouchableOpacity
-                  onPress={() => setShowCadence((prev) => !prev)}
-                  style={sStyles.controlRow}
-                  activeOpacity={0.8}
-                >
-                  <View style={[sStyles.controlIcon, { backgroundColor: colors.tintGold }]}>
-                    <Ionicons name="repeat" size={16} color={goldAccent} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.text, fontSize: 13.5, fontWeight: "700" }}>
-                      VIP reminder cadence
-                    </Text>
-                    <Text style={{ color: goldAccent, fontSize: 11.5, fontWeight: "600", marginTop: 1 }}>
-                      {formatVipCadenceLabel(vipPref)}
-                    </Text>
-                  </View>
-                  <Ionicons
-                    name={showCadence ? "chevron-up" : "chevron-down"}
-                    size={18}
-                    color={colors.subtext}
+              <View style={styles.chipRow}>
+                {VIP_TIME_PRESETS.map((preset) => (
+                  <Chip
+                    key={preset.label}
+                    label={preset.label}
+                    selected={vipPref.hour === preset.hour && vipPref.minute === preset.minute}
+                    onPress={() => void updateTime(preset.hour, preset.minute)}
                   />
-                </TouchableOpacity>
-
-                {showCadence ? (
-                  <View style={{ marginTop: 10 }}>
-                    <View style={sStyles.cadenceRow}>
-                      {CADENCE_OPTIONS.map((opt) => {
-                        const active = vipPref.cadence === opt.id;
-                        return (
-                          <TouchableOpacity
-                            key={opt.id}
-                            onPress={() => void updateCadence(opt.id)}
-                            style={[
-                              sStyles.cadencePill,
-                              {
-                                backgroundColor: active ? goldAccent : colors.surface,
-                                borderColor: active ? goldAccent : colors.border,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={{
-                                color: active ? "#FFFFFF" : colors.textSecondary,
-                                fontSize: 12,
-                                fontWeight: "700",
-                              }}
-                            >
-                              {opt.shortLabel}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                    <View style={[sStyles.cadenceRow, { marginTop: 8 }]}>
-                      {VIP_TIME_PRESETS.map((preset) => {
-                        const active = vipPref.hour === preset.hour && vipPref.minute === preset.minute;
-                        return (
-                          <TouchableOpacity
-                            key={preset.label}
-                            onPress={() => void updateTime(preset.hour, preset.minute)}
-                            style={[
-                              sStyles.cadencePill,
-                              {
-                                backgroundColor: active ? colors.primary : colors.surface,
-                                borderColor: active ? colors.primary : colors.border,
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={{
-                                color: active ? "#FFFFFF" : colors.textSecondary,
-                                fontSize: 11.5,
-                                fontWeight: "700",
-                              }}
-                            >
-                              {preset.label}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  </View>
-                ) : null}
+                ))}
               </View>
-            ) : null}
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+            </View>
+          ) : null}
+        </Section>
+      ) : null}
+    </Sheet>
   );
 }
 
-const sStyles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: "flex-end",
-  },
-  sheet: {
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    maxHeight: "88%",
-  },
-  handle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: "center",
-    marginBottom: 14,
-  },
+const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    marginBottom: 14,
+    gap: SPACE.md,
+    paddingLeft: SPACE.lg,
+    paddingRight: SPACE.xs,
+    paddingTop: SPACE.lg,
+    paddingBottom: SPACE.md,
   },
-  avatarRing: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 2.5,
-    padding: 2,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatar: {
-    width: "100%",
-    height: "100%",
-    borderRadius: 24,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: {
-    color: "#FFFFFF",
-    fontSize: 21,
-    fontWeight: "800",
-  },
-  name: {
-    fontSize: 18,
-    fontWeight: "800",
-    letterSpacing: -0.2,
-    flexShrink: 1,
-  },
-  vipBadge: {
+  headerText: { flex: 1, gap: 2 },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  name: { flexShrink: 1 },
+  top: { marginBottom: SPACE.xl },
+  topHint: { textAlign: "center", marginTop: 6 },
+  empty: { marginBottom: SPACE.xl },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: SPACE.sm },
+  cadenceHeader: {
+    minHeight: HIT + 4,
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 99,
+    gap: SPACE.sm,
+    paddingHorizontal: SPACE.lg,
   },
-  vipBadgeText: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.4,
-  },
-  phone: {
-    fontSize: 12.5,
-    marginTop: 1,
-  },
-  warmthRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginTop: 4,
-  },
-  warmthDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  warmthText: {
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sectionLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    marginBottom: 10,
-  },
-  heroChannel: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    padding: 13,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    marginBottom: 10,
-  },
-  heroIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  heroName: {
-    fontSize: 15.5,
-    fontWeight: "800",
-  },
-  recPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 99,
-  },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 12,
-  },
-  gridTile: {
-    width: "48.5%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  tileIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tileLabel: {
-    fontSize: 13.5,
-    fontWeight: "700",
-    flex: 1,
-  },
-  emptyBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    padding: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-    marginBottom: 12,
-  },
-  chipRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: 12,
-    flexWrap: "wrap",
-  },
-  habitChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 99,
-    borderWidth: 1,
-  },
-  habitChipText: {
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  vipControls: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 12,
-    marginBottom: 8,
-  },
-  controlRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  controlIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    marginVertical: 10,
-  },
-  switchTrack: {
-    width: 40,
-    height: 24,
-    borderRadius: 12,
-    justifyContent: "center",
-  },
-  switchThumb: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: "#FFFFFF",
-  },
-  cadenceRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  cadencePill: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1,
+  cadenceTitle: { flex: 1 },
+  cadence: {
+    gap: SPACE.md,
+    padding: SPACE.lg,
+    borderTopWidth: HAIRLINE,
+    borderBottomLeftRadius: RADIUS.md,
+    borderBottomRightRadius: RADIUS.md,
   },
 });

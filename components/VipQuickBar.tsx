@@ -1,25 +1,16 @@
-import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { NUMERIC, SPACE, TYPE } from "../constants/theme";
 import { useTheme } from "../contexts/ThemeContext";
 import { MyContact } from "../types/callinster";
 import { Interaction } from "../utils/userInsights";
-import { getCadenceDays, getContactWarmth, VipPreferenceMap } from "../utils/vipPreferences";
-
-const AVATAR_COLORS = [
-  "#7c3aed",
-  "#091556",
-  "#1940bd",
-  "#0ea5e9",
-  "#10b981",
-  "#d97706",
-  "#e11d48",
-];
-
-function getAvatarColor(name: string) {
-  if (!name) return AVATAR_COLORS[0];
-  return AVATAR_COLORS[name.charCodeAt(0) % AVATAR_COLORS.length];
-}
+import {
+  getCadenceDays,
+  getContactWarmth,
+  VipPreferenceMap,
+  warmthColor,
+} from "../utils/vipPreferences";
+import { Avatar } from "./ui";
 
 interface VipQuickBarProps {
   vips: MyContact[];
@@ -36,31 +27,29 @@ export default function VipQuickBar({
   onPressVip,
   onManage,
 }: VipQuickBarProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   if (vips.length === 0) return null;
-  const goldAccent = isDark ? "#FBBF24" : "#D97706";
 
   return (
-    <View style={vStyles.wrap}>
-      <View style={vStyles.headerRow}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-          <Ionicons name="star" size={13} color={goldAccent} />
-          <Text style={[vStyles.title, { color: colors.text }]}>VIP Circle</Text>
-        </View>
-        <TouchableOpacity
+    <View style={styles.wrap}>
+      <View style={styles.headerRow}>
+        <Text accessibilityRole="header" style={[TYPE.headline, { color: colors.text }]}>
+          VIPs
+        </Text>
+        <Pressable
           onPress={onManage}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          style={{ flexDirection: "row", alignItems: "center", gap: 2 }}
+          accessibilityRole="button"
+          accessibilityLabel="Manage VIPs"
+          hitSlop={12}
         >
-          <Text style={{ color: colors.subtext, fontSize: 12, fontWeight: "600" }}>Manage</Text>
-          <Ionicons name="chevron-forward" size={13} color={colors.subtext} />
-        </TouchableOpacity>
+          <Text style={[TYPE.label, { color: colors.textSecondary }]}>Manage</Text>
+        </Pressable>
       </View>
 
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={vStyles.scrollContent}
+        contentContainerStyle={styles.scrollContent}
       >
         {vips.map((vip) => {
           const pref = vipPrefs[vip.id];
@@ -70,32 +59,29 @@ export default function VipQuickBar({
             pref ? getCadenceDays(pref.cadence) : 1
           );
           const first = (vip.name || "VIP").trim().split(/\s+/)[0];
+          const needsCall = warmth.status === "due" || warmth.status === "overdue";
           return (
-            <TouchableOpacity
+            <Pressable
               key={vip.id}
-              activeOpacity={0.82}
               onPress={() => onPressVip(vip)}
-              style={vStyles.item}
+              accessibilityRole="button"
+              accessibilityLabel={`Reach out to ${vip.name}. ${warmth.label}`}
+              style={({ pressed }) => [styles.item, pressed && { opacity: 0.6 }]}
             >
-              <View style={[vStyles.ring, { borderColor: warmth.color }]}>
-                <View style={[vStyles.avatar, { backgroundColor: getAvatarColor(vip.name) }]}>
-                  <Text style={vStyles.avatarText}>
-                    {(vip.name || "?").charAt(0).toUpperCase()}
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    vStyles.statusPill,
-                    { backgroundColor: warmth.color, borderColor: colors.background },
-                  ]}
-                >
-                  <Text style={vStyles.statusText}>{warmth.shortLabel}</Text>
-                </View>
-              </View>
-              <Text style={[vStyles.name, { color: colors.text }]} numberOfLines={1}>
+              <Avatar name={vip.name} size={52} />
+              <Text style={[TYPE.label, styles.name, { color: colors.text }]} numberOfLines={1}>
                 {first}
               </Text>
-            </TouchableOpacity>
+              <Text
+                style={[
+                  TYPE.caption,
+                  NUMERIC,
+                  { color: needsCall ? warmthColor(warmth.status, colors) : colors.textTertiary },
+                ]}
+              >
+                {warmth.shortLabel}
+              </Text>
+            </Pressable>
           );
         })}
       </ScrollView>
@@ -103,71 +89,16 @@ export default function VipQuickBar({
   );
 }
 
-const vStyles = StyleSheet.create({
-  wrap: {
-    marginTop: 14,
-    marginBottom: 4,
-  },
+const styles = StyleSheet.create({
+  wrap: { marginBottom: SPACE.xxl, marginHorizontal: -SPACE.lg },
   headerRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 18,
-    marginBottom: 8,
+    paddingHorizontal: SPACE.lg,
+    marginBottom: SPACE.md,
   },
-  title: {
-    fontSize: 12.5,
-    fontWeight: "800",
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-    gap: 12,
-  },
-  item: {
-    alignItems: "center",
-    width: 62,
-  },
-  ring: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    borderWidth: 2.5,
-    padding: 2.5,
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-  },
-  avatar: {
-    width: "100%",
-    height: "100%",
-    borderRadius: 24,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: {
-    color: "#FFFFFF",
-    fontSize: 18,
-    fontWeight: "800",
-  },
-  statusPill: {
-    position: "absolute",
-    bottom: -4,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 99,
-    borderWidth: 1.5,
-  },
-  statusText: {
-    color: "#FFFFFF",
-    fontSize: 8.5,
-    fontWeight: "800",
-  },
-  name: {
-    fontSize: 11.5,
-    fontWeight: "600",
-    marginTop: 7,
-    textAlign: "center",
-  },
+  scrollContent: { paddingHorizontal: SPACE.lg, gap: SPACE.md },
+  item: { alignItems: "center", width: 64 },
+  name: { marginTop: 6 },
 });
